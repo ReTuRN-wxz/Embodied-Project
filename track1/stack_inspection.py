@@ -34,7 +34,8 @@ def _edges(locator, image, colour):
     return np.column_stack((cols[::stride], rows[::stride])) + 0.5
 
 
-def fit_observed_cube(policy, frames, colour, initial_xy):
+def fit_observed_cube(policy, frames, colour, initial_xy, *, tabletop=False):
+    """Return XY/Z/tilt for inspection, or XY/yaw for a cube still on the table."""
     locator = policy.locator
     views = []
     for rgb, intrinsics, extrinsics in frames:
@@ -43,7 +44,7 @@ def fit_observed_cube(policy, frames, colour, initial_xy):
             views.append((pixels, intrinsics, extrinsics))
     if not views:
         return None
-    red = colour == 'red'
+    red = colour == 'red' and not tabletop
     height = (3 if red else 1) * CUBE_HALF
     corners = locator.corners - [0, 0, CUBE_HALF]
 
@@ -57,21 +58,29 @@ def fit_observed_cube(policy, frames, colour, initial_xy):
             projected = locator._project(world, intrinsics, extrinsics)
             planes = ConvexHull(projected).equations
             # Signed distance to the closest silhouette edge. Hidden edges need no pixels.
-            errors.extend((pixels @ planes[:, :2].T + planes[:, 2]).max(axis=1))
+            # Boundary samples are pixel centers inside the mask. Correct the
+            # half-pixel shift only for the initial, planar heading estimate.
+            distance = (pixels @ planes[:, :2].T + planes[:, 2]).max(axis=1)
+            errors.extend(distance + .5 if tabletop else distance)
         return np.asarray(errors)
 
     bounds = np.array([.09, .09, np.pi/2] + ([.065, .9, .9] if red else []))
     best = None
-    for yaw in (0., np.pi/4):
+    starts = (0., -.35, .35, np.pi/4) if tabletop else (0., np.pi/4)
+    for yaw in starts:
         seed = np.zeros(len(bounds))
         seed[2] = yaw
-        fit = least_squares(residual, seed, bounds=(-bounds, bounds), loss='soft_l1',
+        fit = least_squares(residual, seed, bounds=(-bounds, bounds),
+                            loss="cauchy" if tabletop else "soft_l1",
                             x_scale='jac', max_nfev=75)
         if best is None or fit.cost < best.cost:
             best = fit
     x = best.x
-    if not best.success or np.percentile(abs(best.fun), 80) > 2:
+    if not best.success or np.percentile(abs(best.fun), 75 if tabletop else 80) > 2:
         return None
+    if tabletop:
+        # Four indistinguishable faces. Use the nearest face to avoid wrist flips.
+        return np.r_[initial_xy + x[:2], (x[2] + np.pi/4) % (np.pi/2) - np.pi/4]
     tilt = np.rad2deg(np.arccos(np.clip(np.cos(x[4])*np.cos(x[5]), -1, 1))) if red else 0
     return np.r_[initial_xy + x[:2], height + (x[3] if red else 0), tilt]
 
@@ -106,8 +115,9 @@ def inspect_stack(policy, initial, front, wrist, joints):
     xy = np.linalg.norm(samples[:, :2], axis=1) * 1000
     height = samples[:, 2] * 1000
     tilt = samples[:, 3]
-    details = dict(xy_mm=float(np.median(xy)), height_mm=float(np.median(height)), tilt_deg=float(np.median(tilt)))
-    # A provisional 1 mm horizontal guard band, plus vertical and attitude checks.
+    details = dict(xy_mm=float(np.median(xy)), height_mm=float(np.median(height)),
+                   tilt_deg=float(np.median(tilt)), delta_mm=(np.median(samples[:, :2], axis=0)*1000).tolist())
+    # Preserve a 1 mm guard band to avoid disturbing an already stable stack.
     if np.min(xy) > 5 and np.all(abs(height - 30) <= 2) and max(tilt) < 8:
         green_xy = np.median(green_positions, axis=0)
         red_xy = np.median(np.asarray(green_positions) + samples[:, :2], axis=0)

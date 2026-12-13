@@ -1,5 +1,7 @@
 # SO-101 Track 1
 
+[December 13 Stack geometry results](worklog/stack-calibration/results.html) · [Reproduction and validation](worklog/stack-calibration/README.md) · [Real demonstration replay](worklog/stack-calibration/real-data.md)
+
 Lift, Stack and Sort are implemented. See the [course guide](track1_guide.html) and the simulation results for [Lift](track1_plan.html), [Stack](stack_progress.html) and [Sort](sort_progress.html).
 
 The [December 5 verification log](worklog/2026-12-05.md) records a rerun of all six baselines and the course data audit.

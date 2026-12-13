@@ -77,11 +77,15 @@ def main():
     parser.add_argument("--seeds", nargs="+", type=int, required=True)
     parser.add_argument("--render-seeds", nargs="+", type=int, default=[])
     parser.add_argument("--front-rgb", action="store_true", help="Use front and wrist RGB and joint readings")
+    parser.add_argument("--cross-view", action="store_true",
+                        help="Estimate a per-episode front principal point correction from the wrist")
     parser.add_argument("--red-xy", nargs=2, type=float, metavar=("X", "Y"))
     parser.add_argument("--green-xy", nargs=2, type=float, metavar=("X", "Y"))
     parser.add_argument("--urdf", type=Path, default=COURSE_URDF)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    if args.cross_view and not args.front_rgb:
+        parser.error("--cross-view requires --front-rgb")
     if len(set(args.seeds)) != len(args.seeds) or any(seed < 0 for seed in args.seeds):
         parser.error("Evaluation seeds must be unique nonnegative integers")
     if not set(args.render_seeds).issubset(args.seeds):
@@ -98,6 +102,7 @@ def main():
         intrinsics, extrinsics = front_calibration(env)
         wrist = env.cameras["wrist"].get_intrinsic_matrix()
         controller = CameraStack(env.urdf, env.action_space.low, env.action_space.high, intrinsics, extrinsics, wrist)
+        controller.cross_view_calibration = args.cross_view
         calibration = {"intrinsics": intrinsics.tolist(), "world_to_camera": extrinsics.tolist(),
                        "wrist_intrinsics": wrist.tolist(), "wrist_from_gripper": controller.wrist_from_tip.tolist()}
     else:
@@ -108,6 +113,8 @@ def main():
     for seed in args.seeds:
         media = args.out / f"seed_{seed}" if seed in args.render_seeds else None
         result = run_attempt(env, controller, seed, options, media, front_rgb=args.front_rgb)
+        if args.cross_view:
+            result["front_shift_px"] = controller.front_shift_px.tolist()
         attempts.append(result)
         print(f"seed {seed}: {result['outcome']} ({result['center_error_m'] * 1000:.2f} mm final error)", flush=True)
     successes = sum(attempt["success"] for attempt in attempts)
@@ -115,6 +122,7 @@ def main():
         "task": "Stack",
         "policy": "front and wrist RGB with proprioception" if args.front_rgb else "scripted collector with simulator poses",
         "front_calibration": calibration,
+        "cross_view": args.cross_view,
         "config": asdict(env.config),
         "joint_order": JOINT_NAMES,
         "urdf_sha256": hashlib.sha256(env.urdf.read_bytes()).hexdigest(),

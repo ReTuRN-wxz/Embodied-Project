@@ -1,0 +1,90 @@
+{
+  "standard": [
+    {
+      "total": 500,
+      "first": 362,
+      "passed": 392,
+      "retries": 42,
+      "median_mm": 2.537792082875967,
+      "over25": 37,
+      "median_steps": 396.0,
+      "max_steps": 642
+    },
+    {
+      "total": 500,
+      "first": 490,
+      "passed": 490,
+      "retries": 0,
+      "median_mm": 0.808228476671502,
+      "over25": 0,
+      "median_steps": 417.0,
+      "max_steps": 429
+    }
+  ],
+  "random15": [
+    {
+      "total": 300,
+      "first": 46,
+      "passed": 52,
+      "retries": 8,
+      "median_mm": 86.57073229551315,
+      "over25": 241,
+      "median_steps": 162.0,
+      "max_steps": 678
+    },
+    {
+      "total": 300,
+      "first": 295,
+      "passed": 295,
+      "retries": 0,
+      "median_mm": 0.8597621053922921,
+      "over25": 1,
+      "median_steps": 417.0,
+      "max_steps": 429
+    }
+  ],
+  "limit048": [
+    {
+      "total": 100,
+      "first": 73,
+      "passed": 78,
+      "retries": 9,
+      "median_mm": 2.3563650902360678,
+      "over25": 5,
+      "median_steps": 396.0,
+      "max_steps": 626
+    },
+    {
+      "total": 100,
+      "first": 100,
+      "passed": 100,
+      "retries": 0,
+      "median_mm": 0.8259094320237637,
+      "over25": 0,
+      "median_steps": 417.0,
+      "max_steps": 429
+    }
+  ],
+  "limit032": [
+    {
+      "total": 100,
+      "first": 70,
+      "passed": 79,
+      "retries": 10,
+      "median_mm": 2.611191594041884,
+      "over25": 4,
+      "median_steps": 392.0,
+      "max_steps": 622
+    },
+    {
+      "total": 100,
+      "first": 99,
+      "passed": 99,
+      "retries": 0,
+      "median_mm": 0.9688523423392326,
+      "over25": 0,
+      "median_steps": 417.0,
+      "max_steps": 429
+    }
+  ]
+}

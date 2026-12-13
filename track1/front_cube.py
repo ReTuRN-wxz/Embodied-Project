@@ -61,7 +61,7 @@ class FrontCubeLocator:
         projected = self._project(corners, self.intrinsics, self.world_to_camera)
         return np.r_[projected.min(axis=0), projected.max(axis=0)]
 
-    def locate(self, rgb, color="red"):
+    def locate(self, rgb, color="red", *, max_residual_px=4):
         observed = self._bounds(rgb, color)
         if observed is None:
             return None
@@ -76,12 +76,12 @@ class FrontCubeLocator:
             return self._projected_bounds(corners) - observed
 
         fit = least_squares(residual, initial[:2])
-        if not fit.success or np.linalg.norm(fit.fun, ord=np.inf) > 4:
+        if not fit.success or np.linalg.norm(fit.fun, ord=np.inf) > max_residual_px:
             return None
         return fit.x
 
-    def tabletop_red_center(self, rgb, intrinsics, extrinsics, prior):
-        """Fit visible edges of the axis-aligned benchmark cube on the table."""
+    def tabletop_red_center(self, rgb, intrinsics, extrinsics, prior, yaw=0.):
+        """Fit visible edges at the heading measured before the gripper occludes the cube."""
         pixels = self._colored_pixels(rgb, "red")
         if pixels is None:
             return None
@@ -96,8 +96,10 @@ class FrontCubeLocator:
             return None
         edges = np.column_stack((cols, rows))[::max(1, len(rows) // 200)] + 0.5
 
+        corners = Rotation.from_euler("z", yaw).apply(self.corners) if yaw else self.corners
+
         def edge_errors(xy):
-            world = self.corners + [*xy, 0]
+            world = corners + [*xy, 0]
             projected = self._project(world, intrinsics, extrinsics)
             planes = ConvexHull(projected).equations
             return (edges @ planes[:, :2].T + planes[:, 2]).max(axis=1)
