@@ -1,0 +1,126 @@
+"""Select this file in Track 1 Console V2, Stack, Normalized."""
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import sys
+
+import numpy as np
+from joint_units import SINGLE_LIMITS_DEG, normalized_to_degrees, degrees_to_normalized
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from track1.arm_spec import COURSE_URDF, TARGET_DELTA_LIMIT
+from track1.stack_v2 import ConsoleStack, matrix
+
+
+@dataclass
+class DummyPolicyConfig:
+    policy_type: str = "single_arm"
+
+
+class DummyPolicy:
+    def __init__(self, config):
+        if config.policy_type != "single_arm":
+            raise ValueError("This policy is for right-arm Stack only")
+        self.reset()
+
+    def reset(self):
+        if getattr(self, "plan", None) is not None:
+            self.plan.close()
+        self.normalized = False
+        self.scale = self.plan = self.command = self.controller = None
+        self.phase = "ready"
+        self.remaining = 0
+        self.finished = False
+        self.hold = None
+
+    def enable_normalized(self):
+        self.normalized = True
+
+    def set_normalized_scales(self, scales):
+        if not self.normalized or self.plan is not None:
+            raise RuntimeError("Reset in Normalized mode before configuring Stack")
+        scale = matrix(scales["right_arm"], (6,)).copy()
+        spans = scale[:5] * (4095 * 200 / 360)
+        if (scale[5] != 1 or np.any(spans < 1) or np.any(spans > 4095.001)
+                or not np.allclose(spans, np.rint(spans), atol=.001)):
+            raise ValueError("Invalid V2 right arm encoder calibration")
+        path = os.environ.get("STACK_V2_CALIBRATION")
+        if not path:
+            raise RuntimeError("Set STACK_V2_CALIBRATION to the measured camera JSON")
+        cfg = json.loads(Path(path).read_text())
+        profile = json.loads((ROOT/"track1/stack_v2_profile.json").read_text())
+        if "jaw_profile" in cfg:
+            profile = cfg["jaw_profile"]
+        lo, hi = profile["band"]
+        if not (0 <= profile["close"] < lo < profile["width"] < hi <
+                min(profile["approach"], profile["release"]) <=
+                max(profile["approach"], profile["release"]) <= 100
+                and type(profile["settle_steps"]) is int and 1 <= profile["settle_steps"] <= 30):
+            raise ValueError("Invalid jaw calibration")
+        self.controller = ConsoleStack(os.getenv("STACK_V2_URDF", COURSE_URDF),
+                                       cfg, scale, SINGLE_LIMITS_DEG)
+        self.controller.profile = profile
+        self.controller.settle_steps = profile["settle_steps"]
+        self.scale = scale
+
+    def _observe(self):
+        if self.reading is None:
+            images = {view: rectify(self.images[view]).copy()
+                      for view, rectify in self.controller.rectify.items()}
+            self.reading = {"state": {"right_arm": self.joints}, "image": images}
+        return self.reading
+
+    def get_action(self, inputs):
+        if self.scale is None:
+            raise RuntimeError("Select Stack with Normalized enabled and supply V2 scales")
+        if inputs["prompt"].strip().lower() != "stack the red cube on the green cube":
+            raise ValueError("Unsupported task, select Stack")
+        native = matrix(inputs["state"]["right_arm"], (6,))
+        if np.any(abs(native[:5]) > 100) or not 0 <= native[5] <= 100:
+            raise ValueError("Invalid normalized observation")
+        images = inputs["images"]
+        for view in ("front", "wrist"):
+            frame = images[view]
+            if frame.dtype != np.uint8 or frame.shape != (480, 640, 3):
+                raise ValueError("Expected 640x480 RGB uint8 for both cameras")
+        q = normalized_to_degrees(native, self.scale).astype(float)
+        q[:5] = np.deg2rad(q[:5])
+        self.joints, self.images, self.reading = q, images, None
+        self.controller.record_width(q[5])
+        if self.plan is None:
+            self.command = q.copy()
+            self.plan = self.controller.phases(self._observe)
+        limit = np.r_[TARGET_DELTA_LIMIT[:5], 1.5]
+        if self.remaining == 0 and not self.finished:
+            waypoint = next(self.plan, None)
+            if waypoint is None:
+                self.finished = True
+                if self.phase == "ready":
+                    raise RuntimeError("No Stack pickup plan. Check RGB and calibration")
+                if self.phase not in ("retreat", "reseat_retreat"):
+                    # Stop driving toward an unachieved seat or grasp. Latch
+                    # the arm pose once and keep the jaw command unchanged.
+                    self.hold = np.r_[q[:5], self.command[5]]
+            else:
+                self.phase = waypoint.phase
+                self.remaining = waypoint.steps
+                self.target = matrix(waypoint.target, (6,)).copy()
+                grip = self.target[5]
+                # The planner only emits discrete close, approach and release setpoints.
+                key = {0.: "close", .60: "approach", .65: "release"}.get(grip)
+                if key is None:
+                    raise ValueError("Unexpected Stack jaw target")
+                self.target[5] = self.controller.profile[key]
+        if not self.finished:
+            # V2 sends absolute commands. Reproduce the simulator's arm slew
+            # limit from the last command, never from a deflected measurement.
+            self.command += np.clip(self.target-self.command, -limit, limit)
+            self.remaining -= 1
+        elif self.hold is not None:
+            self.command += np.clip(self.hold-self.command, -limit, limit)
+        degrees = np.r_[np.rad2deg(self.command[:5]), self.command[5]]
+        return degrees_to_normalized(degrees, self.scale)

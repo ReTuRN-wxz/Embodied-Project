@@ -1,5 +1,7 @@
 # SO-101 Track 1
 
+[December 14 Stack V2 normalized policy](stack_v2_policy.py) · [Console setup](worklog/stack-v2/index.html) · [Offline tests](worklog/2026-12-14-stack-v2.md)
+
 [December 13 Stack geometry results](worklog/stack-calibration/results.html) · [Reproduction and validation](worklog/stack-calibration/README.md) · [Real demonstration replay](worklog/stack-calibration/real-data.md)
 
 Lift, Stack and Sort are implemented. See the [course guide](track1_guide.html) and the simulation results for [Lift](track1_plan.html), [Stack](stack_progress.html) and [Sort](sort_progress.html).

@@ -5,7 +5,7 @@ from scipy.optimize import least_squares
 from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
-from track1.lift import CUBE_HALF
+from track1.arm_spec import CUBE_HALF
 
 
 def _edges(locator, image, colour):

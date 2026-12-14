@@ -1,0 +1,22 @@
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stack · V2 现场接入</title>
+<style>body{font:17px/1.7 system-ui;color:#172d44;background:#f3f6fa;margin:5% auto;padding:0 5%;max-width:850px}h1{line-height:1.2}h2{margin-top:2em;border-top:2px solid;padding-top:.6em}pre{background:#172d44;color:white;padding:1em;overflow:auto}code{overflow-wrap:anywhere}aside{border-left:4px solid #c86b20;padding:.6em 1em;background:#fff}small{letter-spacing:.12em;color:#17645d}</style>
+<small>SO-101 / STACK / 2026.12.14</small>
+<h1>右臂叠方块 · Normalized</h1>
+<aside>只选择 Stack，保持 Normalized 勾选。已通过离线协议和流程测试，尚未上机。缺少现场标定时策略拒绝启动。不要把测试目录下的合成标定用于真机。</aside>
+<h2>01　准备运行目录</h2>
+<p>保留 <code>stack_v2_policy.py</code> 和同级 <code>track1/</code>。使用课程 V2 的 Python 3.12 环境，额外需要 SciPy。课程 URDF 单独提供，运行策略无需 SAPIEN、训练视频、网格或模型权重。控制台负责加载 joint_units 模块。</p>
+<h2>02　提供相机参数</h2>
+<p>标定 JSON 必填 <code>front_K</code>、<code>wrist_K</code> 两个 3×3 内参和 <code>front_from_base</code> 这个 3×4 矩阵。后者将右臂基坐标映射到前视相机，按行存储 [R | t]，单位米。桌面 Z=0，X 指向桌内，Y 向左。相机采用 OpenCV 坐标，图像为 640×480 RGB。</p>
+<p>原始画面有畸变时，补充 <code>front_dist</code> 和 <code>wrist_dist</code>，顺序为 k1、k2、p1、p2、k3。已校正的流省略畸变参数。腕部安装默认取自课程 URDF，可用 3×4 的 <code>wrist_from_tip</code> 覆盖。<code>cross_view</code> 默认关闭。</p>
+<p>没有前视外参时，在 JSON 里用 <code>table_points</code> 代替它。提供至少六个分布在工作区的非共线点，每行为 [桌面 x 米, 桌面 y 米, 校正后 u 像素, 校正后 v 像素]。校正后像素使用同一 front_K。项目根目录运行下列命令，输出文件需为新路径。最大重投影误差超过 2 像素会拒绝输出。另用未参与拟合的点复核实际位置。</p>
+<pre>PYTHONPATH=. python worklog/stack-v2/fit_camera.py measurements.json camera.json</pre>
+<h2>03　加载与检查</h2>
+<pre>export STACK_V2_CALIBRATION=/absolute/path/camera.json
+export STACK_V2_URDF=/absolute/path/so101.urdf
+python /absolute/path/robot_console/scripts/robot_console.py "$PWD/stack_v2_policy.py"</pre>
+<p>从项目根目录启动。先检查相机角色、关节标定和工作区，再执行控制台的 Check。Check 只验证首个动作。前五关节使用控制台下发的实时比例，夹爪单独使用百分比。若夹爪重新标定，可在 JSON 的 <code>jaw_profile</code> 中提供与 <code>track1/stack_v2_profile.json</code> 同结构的现场数据。</p>
+<h2>04　如何判断停止原因</h2>
+<p>闭爪后连续六帧开度进入示教区间才允许抬升。搬运和落座阶段复核握持，检测到支撑后等待九个控制周期再松爪。中止时保持夹爪指令并锁定当时的手臂位置。正常完成后保持撤离目标，直到控制台结束。控制台上限 45 秒，实际周期受图像和求解时间影响。</p>
+<p>握持区间来自 79 条完整示教，默认约 30.10% 至 32.22%。开度信号不能独立证明已抓稳。实机标定不匹配时应先检查夹爪读数。离线控制流测试没有测量实际堆叠成功率。</p></html>

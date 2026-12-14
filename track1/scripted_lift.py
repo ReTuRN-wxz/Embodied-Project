@@ -3,10 +3,9 @@
 from dataclasses import dataclass
 
 import numpy as np
-import sapien
 from scipy.optimize import least_squares
 
-from track1.lift import HOME, TabletopEnv, load_so101
+from track1.arm_spec import HOME
 
 
 @dataclass(frozen=True)
@@ -18,6 +17,9 @@ class Waypoint:
 
 class ArmPlanner:
     def __init__(self, urdf, low, high):
+        import sapien
+        from track1.lift import load_so101
+
         # A second robot computes FK from candidate angles without touching the
         # benchmark scene or relying on a system Pinocchio installation.
         self.kinematics = sapien.Scene([sapien.physx.PhysxCpuSystem()])
@@ -111,5 +113,5 @@ class ArmPlanner:
 
 
 class ScriptedLift(ArmPlanner):
-    def __init__(self, env: TabletopEnv):
+    def __init__(self, env):
         super().__init__(env.urdf, env.action_space.low, env.action_space.high)

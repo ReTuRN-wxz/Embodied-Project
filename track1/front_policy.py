@@ -5,10 +5,8 @@ from scipy.spatial.transform import Rotation
 
 from track1.front_cube import FrontCubeLocator
 from track1.stack_inspection import fit_observed_cube, inspect_stack
-from track1.lift import CUBE_HALF, HOME
+from track1.arm_spec import CUBE_HALF, HOME
 from track1.scripted_lift import ArmPlanner, Waypoint
-from track1.scripted_sort import plan_sort_pickup
-from track1.sort import SORT_TARGETS
 
 
 def front_calibration(env):
@@ -69,6 +67,10 @@ class CameraStack(FrontPolicy):
         wrist = camera_link.entity_pose.to_transformation_matrix()
         cv_from_sapien = np.array([[0, -1, 0], [0, 0, -1], [1, 0, 0]])
         self.wrist_from_tip = cv_from_sapien @ np.linalg.solve(wrist, tip)[:3, :]
+
+    @staticmethod
+    def _has_grip(joints):
+        return joints[5] >= .05
 
     def _read_held(self, reading, tip, offset):
         prior = tip @ offset
@@ -165,7 +167,7 @@ class CameraStack(FrontPolicy):
         # The shift is unobservable from a single stationary front view.
         # Trust the wrist only for a local, per-episode principal point update.
         k[:2, 2] += delta
-        self.locator = FrontCubeLocator(k, ex)
+        self.locator = type(self.locator)(k, ex)
         self.front_shift_px = delta
         return True
 
@@ -249,7 +251,7 @@ class CameraStack(FrontPolicy):
         red, lift = result
         origin = np.zeros(3)
         joints = observe()["state"]["right_arm"]
-        if joints[5] < 0.05:
+        if not self._has_grip(joints):
             return
         tip = self._tip(joints, origin)
         offset = self._grasp_offset(red, tip)
@@ -257,7 +259,7 @@ class CameraStack(FrontPolicy):
         yield from lift
         reading = observe()
         joints = reading["state"]["right_arm"]
-        if joints[5] < 0.05:
+        if not self._has_grip(joints):
             return
         tip = self._tip(joints, origin)
         held = self._read_held(reading, tip, offset)
@@ -273,7 +275,7 @@ class CameraStack(FrontPolicy):
         yield Waypoint("carry", np.r_[carry, 0.0], 55)
         reading = observe()
         joints = reading["state"]["right_arm"]
-        if joints[5] < 0.05:
+        if not self._has_grip(joints):
             return
         tip = self._tip(joints, origin)
         prior = tip @ offset
@@ -325,7 +327,7 @@ class CameraStack(FrontPolicy):
                 return
             yield Waypoint("seat", np.r_[angles, 0.0], 4)
             joints = observe()["state"]["right_arm"]
-            if joints[5] < .05:
+            if not self._has_grip(joints):
                 return
             actual = self._tip(joints, origin)
             lag = actual[2, 3] - self._tip_transform(angles)[2, 3] - free_lag
@@ -335,7 +337,7 @@ class CameraStack(FrontPolicy):
             return
         if self.settle_steps:
             yield Waypoint("settle", np.r_[angles, 0.0], self.settle_steps)
-        if observe()["state"]["right_arm"][5] < .05:
+        if not self._has_grip(observe()["state"]["right_arm"]):
             return
         yield Waypoint("release", np.r_[angles, 0.65], 25)
         release_tip = self._tip_transform(angles).astype(float)
@@ -360,7 +362,7 @@ class CameraStack(FrontPolicy):
         origin = np.zeros(3)
         reading = observe()
         actual = self._tip(reading["state"]["right_arm"], origin)
-        if reading["state"]["right_arm"][5] < .05:
+        if not self._has_grip(reading["state"]["right_arm"]):
             return
         aligned = self._read_held(reading, actual, offset)
         if use_tracking:
@@ -434,7 +436,7 @@ class CameraStack(FrontPolicy):
         yield Waypoint("reseat_approach", np.r_[above, .60], 28)
         yield Waypoint("reseat_descend", np.r_[grip, .60], 22)
         yield Waypoint("reseat_close", np.r_[grip, 0.], 24)
-        if observe()["state"]["right_arm"][5] < .05:
+        if not self._has_grip(observe()["state"]["right_arm"]):
             yield Waypoint("reseat_open", np.r_[grip, .65], 20)
             yield Waypoint("reseat_clear", np.r_[above, .65], 22)
             return
@@ -464,6 +466,7 @@ class CameraSort(FrontPolicy):
     def _phases(self, observe, color, side, xy):
         origin = self.origins[side]
         arm_slice = self.slices[side]
+        from track1.scripted_sort import plan_sort_pickup
         pickup = plan_sort_pickup(self, xy - origin[:2])
         if not pickup:
             return
@@ -509,6 +512,7 @@ class CameraSort(FrontPolicy):
         yield Waypoint("retreat", np.r_[carry, 0.65], 45)
 
     def phases(self, observe):
+        from track1.sort import SORT_TARGETS
         for color in ("red", "green"):
             side = SORT_TARGETS[color]
             xy = self.locator.locate(observe()["image"]["front"], color)
