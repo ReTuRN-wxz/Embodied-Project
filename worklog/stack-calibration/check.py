@@ -8,7 +8,7 @@ with patch.dict(sys.modules, {"track1.lift": Mock(CUBE_HALF=.015)}):
 
 
 def label(dx, dy, tilt=0):
-    policy = Mock()
+    policy = Mock(release_minimum=.5)
     policy.locator.locate.return_value = np.array([.26, 0])
     policy._tip_transform.return_value = np.eye(4)
     policy.wrist_from_tip = np.eye(4)

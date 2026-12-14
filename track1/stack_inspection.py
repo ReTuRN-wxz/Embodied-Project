@@ -89,7 +89,7 @@ def inspect_stack(policy, initial, front, wrist, joints):
     def verdict(label, reason, **details):
         return dict(label=label, reason=reason, **details)
 
-    if len(joints) < 3 or np.any(joints[:, -1] < .5):
+    if len(joints) < 3 or np.any(joints[:, -1] < getattr(policy, "release_minimum", .5)):
         return verdict('unclear', 'release unconfirmed')
     locator = policy.locator
     green_start = locator.locate(initial, 'green')

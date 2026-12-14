@@ -223,6 +223,7 @@ class CameraStack(FrontPolicy):
             self.locator = initial_locator
 
     def _stack_phases(self, observe):
+        self.pickup_xy = self.goal_xy = self.inspection = None
         self.last_alignment = None
         image = observe()["image"]["front"]
         # A coarse red box is only a seed. Edge fitting and descent verification
@@ -242,6 +243,8 @@ class CameraStack(FrontPolicy):
             red = fit[:2]
         if red is None:
             return
+        self.pickup_xy = red.tolist()
+        self.goal_xy = None if green is None else green.tolist()
         result = yield from self._guarded_pickup(observe, red, yaw)
         if np.any(self.front_shift_px):
             # Refresh the fallback as well: green can be hidden after lift.
@@ -249,6 +252,7 @@ class CameraStack(FrontPolicy):
         if result is None:
             return
         red, lift = result
+        self.pickup_xy = red.tolist()
         origin = np.zeros(3)
         joints = observe()["state"]["right_arm"]
         if not self._has_grip(joints):
@@ -269,6 +273,7 @@ class CameraStack(FrontPolicy):
             green = green_update
         if green is None:
             return
+        self.goal_xy = green.tolist()
         carry, error = self._solve_held_position(tip, held, [*green, 0.115], joints[:5])
         if error > 0.025:
             return
@@ -354,6 +359,7 @@ class CameraStack(FrontPolicy):
         verdict = inspect_stack(self, image, [s["image"]["front"] for s in samples],
                                 [s["image"]["wrist"] for s in samples],
                                 np.array([s["state"]["right_arm"] for s in samples]))
+        self.inspection = verdict
         if verdict["label"] == "offset":
             yield from self._reseat(observe, np.array(verdict["red_xy"]),
                                     np.array(verdict["green_xy"]), retreat_target, yaw)

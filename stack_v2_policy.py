@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 import numpy as np
 from joint_units import SINGLE_LIMITS_DEG, normalized_to_degrees, degrees_to_normalized
@@ -64,7 +65,9 @@ class DummyPolicy:
         self.controller = ConsoleStack(os.getenv("STACK_V2_URDF", COURSE_URDF),
                                        cfg, scale, SINGLE_LIMITS_DEG)
         self.controller.profile = profile
+        self.controller.release_minimum = (hi + profile["release"]) / 2
         self.controller.settle_steps = profile["settle_steps"]
+        self.calibration = cfg
         self.scale = scale
 
     def _observe(self):
@@ -75,6 +78,22 @@ class DummyPolicy:
         return self.reading
 
     def get_action(self, inputs):
+        monitor = getattr(sys.modules.get("track1.stack_record"), "ACTIVE", None)
+        episode = monitor.current if monitor else None
+        if episode is None:
+            return self._predict(inputs)
+        stamp, start = time.time(), time.perf_counter()
+        target = None
+        try:
+            target = self._predict(inputs)
+            return target
+        finally:
+            try:
+                episode.capture(self, inputs, target, stamp, (time.perf_counter()-start)*1000)
+            except Exception as exc:
+                print("Stack diagnostic sample skipped:", exc, flush=True)
+
+    def _predict(self, inputs):
         if self.scale is None:
             raise RuntimeError("Select Stack with Normalized enabled and supply V2 scales")
         if inputs["prompt"].strip().lower() != "stack the red cube on the green cube":
