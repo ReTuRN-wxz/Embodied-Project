@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from track1.arm_spec import COURSE_URDF, TARGET_DELTA_LIMIT
+from track1.arm_spec import TARGET_DELTA_LIMIT
+from track1.stack_mount import stack_urdf
 from track1.stack_v2 import ConsoleStack, matrix
 
 
@@ -62,7 +63,7 @@ class DummyPolicy:
                 max(profile["approach"], profile["release"]) <= 100
                 and type(profile["settle_steps"]) is int and 1 <= profile["settle_steps"] <= 30):
             raise ValueError("Invalid jaw calibration")
-        self.controller = ConsoleStack(os.getenv("STACK_V2_URDF", COURSE_URDF),
+        self.controller = ConsoleStack(os.getenv("STACK_V2_URDF") or stack_urdf(),
                                        cfg, scale, SINGLE_LIMITS_DEG)
         self.controller.profile = profile
         self.controller.release_minimum = (hi + profile["release"]) / 2

@@ -12,7 +12,7 @@ run_cases() {
     export STACK_BIAS_MM=$dx STACK_MOUNT_MM=$((dx/2))
     STACK_TAPES=$(IFS=,; echo "$*")
     export STACK_TAPES
-    python worklog/stack-rigid/retreat.py --front-rgb --front-profile stack --cross-view \
+    python worklog/stack-rigid/retreat.py --front-rgb --front-profile stack --urdf track1_details/track1_reference_scripts/assets/SO101/so101.urdf --cross-view \
         --rigid-tracking --rescan-home --seeds "$@" --out "$dest/sensors$name"
 }
 run_cases a 2 42297 42219 42042 33060 52165 52000 52001 52002 52003

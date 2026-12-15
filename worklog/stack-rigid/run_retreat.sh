@@ -38,7 +38,7 @@ for index in 0 1 2; do
             improved|recovered|tuned|settled) flags=(--no-rescan-home --occlusion-tracking) ;;
             *) flags=(--rescan-home --no-occlusion-tracking) ;;
         esac
-        python worklog/stack-rigid/retreat.py --front-rgb --front-profile stack --cross-view \
+        python worklog/stack-rigid/retreat.py --front-rgb --front-profile stack --urdf track1_details/track1_reference_scripts/assets/SO101/so101.urdf --cross-view \
             --rigid-tracking "${flags[@]}" --seeds "${seeds[@]}" --out "$dest/$name$start"
     done
 done

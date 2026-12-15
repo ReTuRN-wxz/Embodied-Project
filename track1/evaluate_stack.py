@@ -13,6 +13,7 @@ from track1.lift import COURSE_URDF, JOINT_NAMES
 from track1.rollout_media import RolloutMedia
 from track1.scripted_stack import ScriptedStack
 from track1.stack import StackEnv
+from track1.stack_mount import stack_urdf
 
 
 def run_attempt(env, controller, seed, options=None, media_dir=None, *, front_rgb=False):
@@ -101,9 +102,11 @@ def main():
                         help="Estimate a per-episode front principal point correction from the wrist")
     parser.add_argument("--red-xy", nargs=2, type=float, metavar=("X", "Y"))
     parser.add_argument("--green-xy", nargs=2, type=float, metavar=("X", "Y"))
-    parser.add_argument("--urdf", type=Path, default=COURSE_URDF)
+    parser.add_argument("--urdf", type=Path, help="Override the Stack profile's prepared SO-101 model")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    if args.urdf is None:
+        args.urdf = stack_urdf() if args.front_rgb and args.front_profile == "stack" else COURSE_URDF
     if args.rescan_home is None:
         args.rescan_home = args.front_rgb and args.front_profile == "stack"
     if args.rescan_home and not (args.front_rgb and args.front_profile == "stack"):

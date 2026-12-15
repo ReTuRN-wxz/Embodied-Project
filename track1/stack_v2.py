@@ -2,10 +2,10 @@
 import xml.etree.ElementTree as ET
 
 import numpy as np
-from scipy.spatial.transform import Rotation
 
 from track1.arm_spec import JOINT_NAMES
 from track1.front_policy import CameraStack, FrontCubeLocator
+from track1.stack_mount import origin, wrist_from_tip
 
 
 def matrix(value, shape):
@@ -29,14 +29,6 @@ def extrinsics(value):
     if not np.allclose(r.T @ r, np.eye(3), atol=1e-4) or np.linalg.det(r) < 0:
         raise ValueError("Expected a rigid camera transform")
     return t
-
-
-def origin(joint):
-    node = joint.find("origin")
-    pose = np.eye(4)
-    pose[:3, 3] = np.fromstring(node.get("xyz"), sep=" ")
-    pose[:3, :3] = Rotation.from_euler("xyz", np.fromstring(node.get("rpy"), sep=" ")).as_matrix()
-    return pose
 
 
 class ConsoleLocator(FrontCubeLocator):
@@ -116,8 +108,7 @@ class ConsoleStack(CameraStack):
             self.wrist_from_tip = extrinsics(calibration["wrist_from_tip"])
         else:
             camera = origin(joints["gripper_camera_joint"])
-            cv = np.array([[0, -1, 0], [0, 0, -1], [1, 0, 0]])
-            self.wrist_from_tip = cv @ np.linalg.solve(camera, self.tip_frame)[:3]
+            self.wrist_from_tip = wrist_from_tip(camera, self.tip_frame)
         self.held_ticks = 0
         self.rectify = {
             "front": Rectifier(intrinsics(calibration["front_K"]), calibration.get("front_dist"),

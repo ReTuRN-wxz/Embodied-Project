@@ -4,6 +4,8 @@
 
 ## 到场前准备
 
+助教于 12 月 16 日修正了腕相机安装位姿。保留原资源包，在项目根目录运行 `python -m track1.stack_mount --prepare /path/to/new/so101.urdf`。再用 `python -m track1.stack_mount --camera measured.json` 对照实测标定。下文的 `--urdf` 可以省略以选择已准备的模型。已有 setup 记录仍指向原路径，需要重新 setup 才能切换。实测 `wrist_from_tip` 优先，若提示安装侧相反，先核实坐标系和实物。无需另外翻转图像。
+
 1. 带好本项目、解压的课程 V2、课程 so101.urdf、适用于现场的相机 JSON。优先用实验室已经配好的 LeRobot / Feetech 环境。还需要 NumPy、SciPy、PyAV、Pillow、Tk 和 OpenCV。不要临场下载训练集。
 2. **缺相机标定就不能启动策略。** 向助教提前确认相机内参、畸变、腕部安装和右臂基座相对于前视相机的位置。见[标定说明](index.html)。有内参和桌面对应点时，可执行下面第一条生成文件。已有现场标定文件可跳过第一条。不要用离线测试生成的合成参数。
 3. 将下列路径改成实验室机器上的实际文件。配置只需在那台电脑上做一次。修改相机参数后重新执行 ready。

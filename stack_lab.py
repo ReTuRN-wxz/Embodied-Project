@@ -11,7 +11,7 @@ import shutil
 import sys
 
 from track1 import stack_record as rec
-from track1.arm_spec import COURSE_URDF
+from track1.stack_mount import report as report_mount, stack_urdf
 from track1.real_front import offline_camera
 
 ROOT = Path(__file__).resolve().parent
@@ -65,6 +65,7 @@ def preflight(cfg, video):
     # Only validate loading here. Live scales come from the official console.
     adapter.set_normalized_scales({"right_arm":np.r_[np.full(5,2200*360/4095/200), 1.]})
     active = adapter.policy.controller
+    report_mount(cfg["urdf"], camera)
     print("Stack settings", dict(cross_view=active.cross_view_calibration,
                                  rigid_tracking=active.rigid_tracking, encoder_contact=active.encoder_contact))
     if video:
@@ -123,7 +124,7 @@ def main():
     setup = commands.add_parser("setup")
     setup.add_argument("console", type=Path)
     setup.add_argument("camera", type=Path)
-    setup.add_argument("--urdf", type=Path, default=COURSE_URDF)
+    setup.add_argument("--urdf", type=Path, help="Override the prepared Stack model")
     for name in ("ready","start"):
         commands.add_parser(name).add_argument("--video", action="store_true")
     commands.add_parser("list")
@@ -145,6 +146,7 @@ def main():
         print((LAB/"summary.csv").read_text())
         return
     if args.cmd == "setup":
+        args.urdf = args.urdf or stack_urdf()
         cfg = {name:str(getattr(args,name).expanduser().resolve()) for name in ("console","camera","urdf")}
         preflight(cfg,False)
         rec.save(SETTINGS,cfg)

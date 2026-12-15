@@ -27,7 +27,7 @@ run_one() {
     local seeds=()
     for ((i=0; i<count; i++)); do seeds+=("$((start+i))"); done
     LOOP_MODE=$mode LOOP_ENCODED=$encoded LOOP_REFINED=$refined \
-        python worklog/stack-rigid/normalized.py --front-profile stack --front-rgb --cross-view \
+        python worklog/stack-rigid/normalized.py --front-profile stack --urdf track1_details/track1_reference_scripts/assets/SO101/so101.urdf --front-rgb --cross-view \
             --no-rescan-home "${flags[@]}" --seeds "${seeds[@]}" --out "$dest/$name/$mode$start"
 }
 for n in "${starts[@]}"; do

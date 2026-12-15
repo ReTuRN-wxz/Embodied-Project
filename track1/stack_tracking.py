@@ -281,12 +281,17 @@ def rotated_support(locator, image, intrinsics, extrinsics, goal):
     return fit[:2]
 
 
+def palm_center(tip):
+    """Approximate the center of the gripper body, 60 mm behind the fingertip."""
+    return tip[:3, 3] - .060 * tip[:3, 2]
+
+
 def visible_pose(policy, image, joints, color, seed):
     """Fit a partially covered table cube from the exposed side of the arm.
 
-    A wrist above the table casts a predictable *direction* of occlusion
-    in the front camera. Project the measured wrist origin, then fit arcs
-    facing away from it. No simulator mask, depth or object pose is used.
+    Project the palm from measured joints and fit arcs facing away from it.
+    Changing the camera mount does not move the palm. No simulator mask,
+    depth or object pose is used.
     """
     if seed is None:
         return None
@@ -304,11 +309,10 @@ def visible_pose(policy, image, joints, color, seed):
         return None
     k, ex = locator.intrinsics, locator.world_to_camera
     tip = policy._tip_transform(joints[:5])
-    wrist = policy.wrist_from_tip @ np.linalg.inv(tip)
-    eye = -wrist[:, :3].T @ wrist[:, 3]
-    if tip[2, 3] < .065 or eye[2] < .075 or ex[2, :3] @ eye + ex[2, 3] < .025:
+    palm = palm_center(tip)
+    if tip[2, 3] < .065 or palm[2] < .075 or ex[2, :3] @ palm + ex[2, 3] < .025:
         return None
-    away = pixels.mean(axis=0) - locator._project(eye[None], k, ex)[0]
+    away = pixels.mean(axis=0) - locator._project(palm[None], k, ex)[0]
     distance = np.linalg.norm(away)
     if not 25 < distance < 210:
         return None

@@ -5,6 +5,7 @@ from scipy.spatial.transform import Rotation
 
 from track1.front_cube import FrontCubeLocator
 from track1.stack_inspection import fit_observed_cube, inspect_stack
+from track1.stack_mount import wrist_from_tip
 from track1.stack_tracking import (
     green_pose, reproject_center, retry_wrist, rotated_support, seating_shift,
     silhouette_overlap, temporary_resistance, transfer_target, visible_pose, wrist_center,
@@ -81,8 +82,7 @@ class CameraStack(FrontPolicy):
         tip = self._tip_transform(HOME[:5])
         camera_link = next(link for link in self.model.links if link.name == "camera_link")
         wrist = camera_link.entity_pose.to_transformation_matrix()
-        cv_from_sapien = np.array([[0, -1, 0], [0, 0, -1], [1, 0, 0]])
-        self.wrist_from_tip = cv_from_sapien @ np.linalg.solve(wrist, tip)[:3, :]
+        self.wrist_from_tip = wrist_from_tip(wrist, tip)
 
     @staticmethod
     def _has_grip(joints):

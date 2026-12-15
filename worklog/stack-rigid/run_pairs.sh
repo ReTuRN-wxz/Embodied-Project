@@ -22,7 +22,7 @@ for index in 0 1 2; do
     esac
     for tag in before after; do
         if [[ $tag == before ]]; then flag=--no-rigid-tracking; else flag=--rigid-tracking; fi
-        "${evaluator[@]}" --front-profile stack --front-rgb --cross-view --rescan-home "$flag" \
+        "${evaluator[@]}" --front-profile stack --urdf track1_details/track1_reference_scripts/assets/SO101/so101.urdf --front-rgb --cross-view --rescan-home "$flag" \
             --seeds "${seeds[@]}" --out "$dest/$prefix$tag$first"
     done
 done

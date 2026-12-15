@@ -1,5 +1,9 @@
 # SO-101 Track 1
 
+**[12 月 16 日三项同条件测试与实机限制](worklog/2026-12-16-camera.md)** · [腕相机安装对照](worklog/stack-rigid/wrist.html) · [三项仿真数据](worklog/stack-rigid/tasks.csv)
+
+**[Stack 几何法对照实验 · 逐局结果和视频](worklog/stack-rigid/results.html)** · [Reproduce the recorded-view tests](worklog/stack-rigid/README.md) · [Full withdrawal and camera perturbations](worklog/2026-12-15-stack-stability.md)
+
 **Word arithmetic in simulation** · [Timed trials](worklog/2026-12-14-arithmetic.csv) · [Run the sequential task](track1/arithmetic/README.md)
 
 **[Stack V2 现场速查 · 启动、双路录像、检查与标注](worklog/stack-v2/quickstart.md)** · [Recording tests](worklog/2026-12-14-stack-record.md)
@@ -41,6 +45,8 @@ Use `--cube-xy 0.232 0` for the fixed centre start. Development seeds were 0–4
 
 ## Run Stack
 
+With the original reference bundle extracted, run `python -m track1.stack_mount --prepare /path/to/updated/so101.urdf` once to install the Dec 16 wrist model alongside the original. The recorded Stack profile and new Stack V2 setups use the prepared model. Explicit URDF paths and measured wrist extrinsics take priority. Use `python -m track1.stack_mount --camera camera.json` to inspect the active wrist transform before a session.
+
 ```powershell
 .venv/Scripts/python.exe -m track1.evaluate_stack --seeds (100..119) --render-seeds 100 --out runs/stack-repeat
 ```
@@ -52,6 +58,14 @@ The scripted collector grasps the red cube, estimates its offset relative to the
 Stack now defaults to a 0.64 N·m gripper torque limit and 700 control steps. The midterm used 0.16 N·m and 420 steps. `track1.evaluate_stack` stops when the stable window first passes. The [geometry benchmark](worklog/stack-calibration/README.md) continues through the remaining commands and scores the final state. See the [December 14 comparison](worklog/2026-12-14-stack-audit.csv) for matched runs across three controller revisions.
 
 By default, Stack uses simulator cube poses. Add `--front-rgb` to evaluate the camera controller with front and wrist RGB and joint readings.
+
+To run the improved geometric controller with the rectified camera profile estimated from course footage, use
+
+```powershell
+.venv/Scripts/python.exe -m track1.evaluate_stack --front-rgb --front-profile stack --seeds (100..119) --out runs/stack-recorded-view
+```
+
+This profile enables wrist tracking, a per-episode cross-view correction and one initial survey if needed. Add `--no-rescan-home` for the passive occlusion fit. Add `--no-occlusion-tracking` as well for the previous no-survey method. The above command uses ordinary resets. The [paired stress tests](worklog/stack-rigid/README.md) add rotation, camera errors, JPEG encoding and arm joint quantization. Neither simulated survey nor passive wrist-occlusion fitting is enabled on the physical console.
 
 ## Run Sort
 

@@ -21,7 +21,8 @@ def run_attempt(env, controller, seed, cube_xy, media_dir, locator=None):
     if locator is None:
         estimate = position[:2]
     else:
-        estimate = locator.locate(env.render(), allow_hidden_top=True)
+        estimate = locator.locate(env.render(), allow_hidden_top=True,
+                                  allow_hidden_left=env.front_profile == "lift")
     waypoints, error = controller.plan(estimate) if estimate is not None else ((), None)
     peak = initial["clearance_m"]
     grasped = False

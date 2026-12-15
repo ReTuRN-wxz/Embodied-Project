@@ -28,7 +28,7 @@ for index in 0 1 2; do
             original|control|reference) flag=--no-rigid-tracking ;;
             *) flag=--rigid-tracking ;;
         esac
-        python worklog/stack-rigid/stress.py --front-profile stack --front-rgb --cross-view \
+        python worklog/stack-rigid/stress.py --front-profile stack --urdf track1_details/track1_reference_scripts/assets/SO101/so101.urdf --front-rgb --cross-view \
             --rescan-home "$flag" --seeds "${seeds[@]}" --out "$dest/$tag$first"
     done
 done
