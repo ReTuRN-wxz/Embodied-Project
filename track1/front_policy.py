@@ -50,6 +50,7 @@ class CameraStack(FrontPolicy):
     placement_bias_m = 0.002
     # Median stationary interval before opening in the 30 Hz Stack demos.
     settle_steps = 9
+    gradual_release = False
     # URDF fingertip frame height above the tabletop, not cube center height.
     pickup_height_m = 0.028
     wrist_reserve_rad = 0.25
@@ -350,6 +351,11 @@ class CameraStack(FrontPolicy):
             yield Waypoint("settle", np.r_[angles, 0.0], self.settle_steps)
         if not self._has_grip(observe()["state"]["right_arm"]):
             return
+        if self.gradual_release:
+            # Simulation jaw radians only. Keep the arm stationary while the
+            # load transfers, then finish opening before lifting clear.
+            for grip in (.18, .22, .26, .30, .34, .38, .42):
+                yield Waypoint("ease", np.r_[angles, grip], 6 if grip == .18 else 3)
         yield Waypoint("release", np.r_[angles, 0.65], 25)
         release_tip = self._tip_transform(angles).astype(float)
         for height in (0.005, 0.010, 0.015, 0.020, 0.025, 0.030):

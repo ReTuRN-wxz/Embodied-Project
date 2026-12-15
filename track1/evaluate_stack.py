@@ -22,11 +22,14 @@ def run_attempt(env, controller, seed, options=None, media_dir=None, *, front_rg
     phase = "plan"
     ever_grasped = False
     pre_opening_gap = None
+    before_release = None
+    after_release = None
     phases = controller.phases(lambda: read_cameras(env, "front", "wrist")) if front_rgb else controller.phases(env)
     for waypoint in phases:
         phase = waypoint.phase
-        if phase == "release":
+        if phase in ("ease", "release") and before_release is None:
             pre_opening_gap = final["vertical_gap_m"]
+            before_release = (final["red_position_m"] - final["green_position_m"])[:2].copy()
         for _ in range(waypoint.steps):
             _, _, terminated, truncated, final = env.step(waypoint.target)
             ever_grasped |= final["grasped"]
@@ -34,6 +37,8 @@ def run_attempt(env, controller, seed, options=None, media_dir=None, *, front_rg
                 media.record()
             if terminated or truncated:
                 break
+        if phase == "release":
+            after_release = (final["red_position_m"] - final["green_position_m"])[:2].copy()
         if terminated or truncated:
             break
     if media:
@@ -63,6 +68,8 @@ def run_attempt(env, controller, seed, options=None, media_dir=None, *, front_rg
         "center_error_m": final["center_error_m"],
         "height_error_m": final["height_error_m"],
         "vertical_gap_before_opening_m": pre_opening_gap,
+        "offset_before_opening_m": None if before_release is None else before_release.tolist(),
+        "offset_after_opening_m": None if after_release is None else after_release.tolist(),
         "max_tilt_deg": final["max_tilt_deg"],
         "stack_contact": final["stack_contact"],
         "steps": env.steps,
@@ -76,6 +83,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seeds", nargs="+", type=int, required=True)
     parser.add_argument("--render-seeds", nargs="+", type=int, default=[])
+    parser.add_argument("--gradual-release", action="store_true",
+                        help="Stage the simulated jaw opening before retracting")
+    parser.add_argument("--pickup-mm", choices=(27, 28, 29), type=int,
+                        help="Stack fingertip frame height above table for RGB trials")
     parser.add_argument("--front-profile", choices=['stack'], help="Rectified course camera view")
     parser.add_argument("--front-rgb", action="store_true", help="Use front and wrist RGB and joint readings")
     parser.add_argument("--cross-view", action=argparse.BooleanOptionalAction, default=None,
@@ -85,6 +96,10 @@ def main():
     parser.add_argument("--urdf", type=Path, default=COURSE_URDF)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    if args.gradual_release and not args.front_rgb:
+        parser.error("--gradual-release requires --front-rgb")
+    if args.pickup_mm is not None and not args.front_rgb:
+        parser.error("--pickup-mm requires --front-rgb")
     if args.cross_view is None:
         args.cross_view = args.front_rgb and args.front_profile == "stack"
     if args.cross_view and not args.front_rgb:
@@ -106,6 +121,9 @@ def main():
         wrist = env.cameras["wrist"].get_intrinsic_matrix()
         controller = CameraStack(env.urdf, env.action_space.low, env.action_space.high, intrinsics, extrinsics, wrist)
         controller.cross_view_calibration = args.cross_view
+        controller.gradual_release = args.gradual_release
+        if args.pickup_mm is not None:
+            controller.pickup_height_m = args.pickup_mm / 1000
         calibration = {"intrinsics": intrinsics.tolist(), "world_to_camera": extrinsics.tolist(),
                        "wrist_intrinsics": wrist.tolist(), "wrist_from_gripper": controller.wrist_from_tip.tolist()}
     else:
@@ -127,6 +145,8 @@ def main():
         "policy": "front and wrist RGB with proprioception" if args.front_rgb else "scripted collector with simulator poses",
         "front_calibration": calibration,
         "cross_view": args.cross_view,
+        "gradual_release": args.gradual_release,
+        "pickup_height_m": controller.pickup_height_m if args.front_rgb else None,
         "config": asdict(env.config),
         "joint_order": JOINT_NAMES,
         "urdf_sha256": hashlib.sha256(env.urdf.read_bytes()).hexdigest(),
