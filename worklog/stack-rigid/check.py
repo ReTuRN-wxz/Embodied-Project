@@ -119,6 +119,21 @@ def occluded():
     from track1.stack_v2 import ConsoleStack
     assert not ConsoleStack.occlusion_tracking and not ConsoleStack.rescan_home
 
+    # The same 1.6 mm discrepancy projects to less than 1.5 pixels in this
+    # view. Still require a consistent pair and bounded camera correction.
+    model = object.__new__(CameraStack)
+    model.locator = loc
+    measured = xy + [.0016, 0.]
+    assert not model._correct_front_center(xy, [measured, measured])
+    model.occlusion_tracking = True
+    for samples in ([measured], [measured, measured + [.0007, 0.]],
+                    [xy, xy + [.0001, 0.]], [xy + [.012, 0.]] * 2):
+        assert not model._correct_front_center(xy, samples)
+        assert model.locator is loc
+    assert model._correct_front_center(xy, [measured, measured])
+    assert 1. < np.linalg.norm(model.front_shift_px) < 1.5
+    np.testing.assert_array_equal(loc.intrinsics, k)
+
 
 def tracking():
     k = np.array([[515., 0., 320.], [0., 515., 240.], [0., 0., 1.]])
@@ -176,6 +191,19 @@ def tracking():
     wrong = pose.copy()
     wrong[:3, :3] = Rotation.from_rotvec([.09, .18, .05]).as_matrix() @ pose[:3, :3]
     assert wrist_center(loc, frame(loc, wrong, [210, 25, 25]), k, ex, pose) is None
+    assert wrist_center(loc, frame(loc, wrong, [210, 25, 25]), k, ex, pose, fine=True) is None
+
+    # A small tilt can warp a long visible edge enough to lose translation.
+    # Use it only to explain pixels. Never apply that rotation as a slip.
+    for delta in ([.017, -.021, -.009], [-.022, .026, .008], [.021, -.022, -.012]):
+        moved = pose.copy()
+        moved[:3, :3] = Rotation.from_rotvec(delta).as_matrix() @ pose[:3, :3]
+        moved[:3, 3] += [.002, .0002, .001]
+        rgb = frame(loc, moved, [210, 25, 25])
+        measured = wrist_center(loc, rgb, k, ex, pose, fine=True)
+        assert measured is not None
+        np.testing.assert_array_equal(measured[:3, :3], pose[:3, :3])
+        assert np.linalg.norm((measured - moved)[:3, 3]) < .0001
 
 
 def transfer():

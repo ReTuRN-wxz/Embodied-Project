@@ -89,7 +89,8 @@ class CameraStack(FrontPolicy):
     def _read_held(self, reading, tip, offset):
         if self.rigid_tracking:
             measured = wrist_center(self.locator, reading["image"]["wrist"],
-                                    self.wrist_intrinsics, self.wrist_from_tip, offset)
+                                    self.wrist_intrinsics, self.wrist_from_tip, offset,
+                                    fine=self.occlusion_tracking and not self.rescan_home)
             self._held_visible = measured is not None
             return tip @ (offset if measured is None else measured)
         prior = tip @ offset
@@ -189,7 +190,10 @@ class CameraStack(FrontPolicy):
         points = np.array([[*red, CUBE_HALF], [*wrist, CUBE_HALF]])
         pixels = self.locator._project(points, k, ex)
         delta = pixels[0] - pixels[1]
-        if not 1.5 < np.linalg.norm(delta) <= 8:
+        # For a partial first view the 1.5 mm guard above is sufficient.
+        # A second minimum in pixels depends on where the cube is on the table.
+        threshold = 0. if self.occlusion_tracking and not self.rescan_home else 1.5
+        if not threshold < np.linalg.norm(delta) <= 8:
             return False
         # The shift is unobservable from a single stationary front view.
         # Trust the wrist only for a local, per-episode principal point update.
@@ -290,7 +294,7 @@ class CameraStack(FrontPolicy):
         partial_green = False
         masked = (self.rigid_tracking and self.cross_view_calibration
                   and not self.rescan_home and self.occlusion_tracking)
-        if masked and (red is None or silhouette_overlap(self.locator, image, "red", red, yaw) < .85):
+        if masked and (red is None or silhouette_overlap(self.locator, image, "red", red, yaw) < .90):
             recovered = visible_pose(self, image, observe()["state"]["right_arm"], "red", seed)
             if recovered is not None:
                 red, yaw = recovered

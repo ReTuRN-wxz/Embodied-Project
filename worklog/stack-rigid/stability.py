@@ -14,6 +14,9 @@ SUITES = {
     "jitter": (("single", "clear"), [61000, 62000, 63000], 100),
     "occluded": (("prior", "improved"), [71000, 72000, 73000], 200),
     "recovered": (("recovered",), [61000, 62000, 63000], 100),
+    "retry": (("tuned",), [61000, 62000, 63000], 100),
+    "retest": (("tuned",), [71000, 72000, 73000], 200),
+    "passive": (("untreated", "settled"), [81000, 82000, 83000], 200),
 }
 
 
@@ -55,7 +58,7 @@ def collect(d, suite):
             rescan = name in ("long", "clear")
             run = check_run(d / f"{name}{start}/metrics.json", start, count, bias, True, rescan=rescan)
             if "occlusion_tracking" in run:
-                assert run["occlusion_tracking"] is (name in ("improved", "recovered"))
+                assert run["occlusion_tracking"] is (name in ("improved", "recovered", "tuned", "settled"))
             verify_wrist(run["front_calibration"], True, bias/2)
             shared = [run[k] for k in ("config", "urdf_sha256", "versions", "joint_order")]
             if ref is None:
@@ -107,14 +110,17 @@ def summarize(rows, suite):
             old = np.array([r["after"] == "success" for r in same_seed])
             different = sum(a["after_mm"] != b["first_mm"] for a, b in zip(same_seed, part, strict=True))
             print("changes vs early-stop runs", sum(old != ok), "different first errors at 0.0001 mm", different)
-    if suite == "recovered":
-        with (RESULT / "jitter.csv").open(newline="") as stream:
-            earlier = [r for r in csv.DictReader(stream) if r["mode"] == "single"]
+    references = {"recovered": ("jitter", "single"), "retry": ("recovered", "recovered"),
+                  "retest": ("occluded", "improved")}
+    if suite in references:
+        filename, mode = references[suite]
+        with (RESULT / (filename + ".csv")).open(newline="") as stream:
+            earlier = [r for r in csv.DictReader(stream) if r["mode"] == mode]
         assert [r["seed"] for r in earlier] == [r["seed"] for r in rows]
         a = np.array([r["outcome"] == "success" for r in earlier])
-        b = successes["recovered"]
-        print("vs no survey, gains", (~a & b).sum(), "regressions", (a & ~b).sum())
-    if suite in ("jitter", "occluded"):
+        b = successes[names[0]]
+        print("vs", mode, "gains", (~a & b).sum(), "regressions", (a & ~b).sum())
+    if len(names) == 2:
         a, b = successes.values()
         print("same-start gains", (~a & b).sum(), "regressions", (a & ~b).sum())
 

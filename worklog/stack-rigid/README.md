@@ -247,3 +247,18 @@ partly covered silhouette from its visible edges. This behavior applies
 only with the recorded Stack profile, rigid tracking, cross-view and
 `--no-rescan-home`. Use `--no-occlusion-tracking` for the comparator.
 The real console does not assume this simulated starting geometry.
+
+## Passive refinement
+
+At the revision adding [retry.csv](retry.csv) and [retest.csv](retest.csv)
+run these [two regression groups](../2026-12-16-stack-refinement.md).
+Both use the exposed-edge fit and score withdrawal plus a stationary second.
+
+```bash
+export PYTHONPATH=.
+bash worklog/stack-rigid/run_retreat.sh retry runs/updated
+bash worklog/stack-rigid/run_retreat.sh retest runs/updated
+python worklog/stack-rigid/stability.py retry
+python worklog/stack-rigid/stability.py retest
+python worklog/stack-rigid/check.py
+```

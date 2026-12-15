@@ -105,7 +105,7 @@ def retry_wrist(locator, rgb, intrinsics, extrinsics, prior, yaw):
     return prior + fit.x[:2] / 1000
 
 
-def wrist_center(locator, image, intrinsics, wrist_from_tip, prior):
+def wrist_center(locator, image, intrinsics, wrist_from_tip, prior, *, fine=False):
     """Measure the cube in tip coordinates, normally updating translation only.
 
     The table fixes the initial up vector. Unconstrained rotation from a
@@ -153,6 +153,21 @@ def wrist_center(locator, image, intrinsics, wrist_from_tip, prior):
     bounds = np.array([5., 5., 5., .32])
     fit = least_squares(residual, np.zeros(4), bounds=(-bounds, bounds), loss="soft_l1",
                         f_scale=1.5, max_nfev=35)
+    if (fine and fit.success and abs(fit.x[3]) <= .04 and np.linalg.norm(fit.x[:3]) <= 4.5
+            and np.percentile(abs(fit.fun[:-4]), 90) <= 2.5):
+        # Tiny rotations are nuisance variables here. Require a subpixel
+        # explanation of the broad contour and agreement on translation,
+        # and leave the grasp orientation unchanged.
+        bounds = np.array([5., 5., 5., .04, .05, .04])
+        start = np.r_[fit.x[:3], 0., fit.x[3], 0.]
+        refined = least_squares(residual, start, bounds=(-bounds, bounds),
+                                loss="soft_l1", f_scale=1.5, max_nfev=25)
+        shift = refined.x[:3]
+        if (refined.success and np.linalg.norm(refined.x[3:]) < .04
+                and np.linalg.norm(shift) <= 4.5 and np.linalg.norm(shift - fit.x[:3]) <= .8
+                and np.percentile(abs(refined.fun[:-6]), 90) <= 1.):
+            measured[:3, 3] += shift / 1000
+            return measured
     if (not fit.success or not .04 < abs(fit.x[3]) < .30
             or np.linalg.norm(fit.x[:3]) > 4.75):
         return None
