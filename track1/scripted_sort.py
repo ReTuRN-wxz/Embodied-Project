@@ -86,12 +86,20 @@ class ScriptedSort(ScriptedLift):
             yield self._move(Waypoint("park", HOME, 55), side, env)
 
 
-def plan_sort_pickup(planner, local_xy):
+def plan_sort_pickup(planner, local_xy, *, yaw=0.):
     distance = np.linalg.norm(local_xy)
     # Grip opposite faces of the axis-aligned cube instead of opposing corners.
     axis = np.zeros(3)
     major = np.argmax(np.abs(local_xy))
     axis[major] = np.sign(local_xy[major])
+    if yaw:
+        # A staged block can turn during its first transfer. Choose the face
+        # whose outward normal best aligns with the radial approach.
+        c, s = np.cos(yaw), np.sin(yaw)
+        axes = np.array([[c, s], [-s, c]])
+        projections = axes @ local_xy
+        major = np.argmax(np.abs(projections))
+        axis[:2] = np.sign(projections[major]) * axes[major]
     # A farther cube can require a more inclined wrist at pickup.
     tilt = float(np.clip(-10 + 650 * (distance - 0.305), -10, 42))
     if distance > 0.325:

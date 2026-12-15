@@ -469,11 +469,11 @@ class CameraSort(FrontPolicy):
         self.centers = centers
         self.slices = {"left": slice(0, 6), "right": slice(6, 12)}
 
-    def _phases(self, observe, color, side, xy):
+    def _phases(self, observe, color, side, xy, *, yaw=0.):
         origin = self.origins[side]
         arm_slice = self.slices[side]
         from track1.scripted_sort import plan_sort_pickup
-        pickup = plan_sort_pickup(self, xy - origin[:2])
+        pickup = plan_sort_pickup(self, xy - origin[:2], yaw=yaw)
         if not pickup:
             return
         yield from pickup
@@ -482,6 +482,8 @@ class CameraSort(FrontPolicy):
             return
         tip = self._tip(joints, origin)
         offset = self._grasp_offset(xy, tip)
+        if yaw:
+            offset[:3, :3] = offset[:3, :3] @ Rotation.from_euler("z", yaw).as_matrix()
         radial = xy - origin[:2]
         lift_xy = xy - 0.002 * radial / np.linalg.norm(radial)
         for height in (0.040, 0.075):
