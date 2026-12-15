@@ -45,7 +45,7 @@ def run_attempt(env, controller, seed, options=None, media_dir=None, *, front_rg
         media.finish()
     if final["success"]:
         outcome = "success"
-    elif phase == "plan":
+    elif phase in ("plan", "survey"):
         outcome = "no_visual_pickup_plan" if front_rgb else "pickup_ik_unreachable"
     elif not ever_grasped:
         outcome = "no_grasp"
@@ -83,8 +83,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seeds", nargs="+", type=int, required=True)
     parser.add_argument("--render-seeds", nargs="+", type=int, default=[])
+    parser.add_argument("--rescan-home", action=argparse.BooleanOptionalAction, default=None,
+                        help="Move aside once if the simulated home pose occludes the red cube")
     parser.add_argument("--gradual-release", action="store_true",
                         help="Stage the simulated jaw opening before retracting")
+    parser.add_argument("--offset-mm", choices=(17,19,20,21,22,23,25), type=int,
+                        help="Horizontal Stack tip offset from cube center in mm")
     parser.add_argument("--pickup-mm", choices=(27, 28, 29), type=int,
                         help="Stack fingertip frame height above table for RGB trials")
     parser.add_argument("--front-profile", choices=['stack'], help="Rectified course camera view")
@@ -96,8 +100,14 @@ def main():
     parser.add_argument("--urdf", type=Path, default=COURSE_URDF)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    if args.rescan_home is None:
+        args.rescan_home = args.front_rgb and args.front_profile == "stack"
+    if args.rescan_home and not (args.front_rgb and args.front_profile == "stack"):
+        parser.error("--rescan-home needs --front-rgb --front-profile stack")
     if args.gradual_release and not args.front_rgb:
         parser.error("--gradual-release requires --front-rgb")
+    if args.offset_mm is not None and not args.front_rgb:
+        parser.error("--offset-mm requires --front-rgb")
     if args.pickup_mm is not None and not args.front_rgb:
         parser.error("--pickup-mm requires --front-rgb")
     if args.cross_view is None:
@@ -122,6 +132,9 @@ def main():
         controller = CameraStack(env.urdf, env.action_space.low, env.action_space.high, intrinsics, extrinsics, wrist)
         controller.cross_view_calibration = args.cross_view
         controller.gradual_release = args.gradual_release
+        controller.rescan_home = args.rescan_home
+        if args.offset_mm is not None:
+            controller.pickup_offset_m = args.offset_mm / 1000
         if args.pickup_mm is not None:
             controller.pickup_height_m = args.pickup_mm / 1000
         calibration = {"intrinsics": intrinsics.tolist(), "world_to_camera": extrinsics.tolist(),
@@ -146,7 +159,9 @@ def main():
         "front_calibration": calibration,
         "cross_view": args.cross_view,
         "gradual_release": args.gradual_release,
+        "rescan_home": args.rescan_home,
         "pickup_height_m": controller.pickup_height_m if args.front_rgb else None,
+        "pickup_offset_m": controller.pickup_offset_m if args.front_rgb else None,
         "config": asdict(env.config),
         "joint_order": JOINT_NAMES,
         "urdf_sha256": hashlib.sha256(env.urdf.read_bytes()).hexdigest(),

@@ -51,8 +51,11 @@ class CameraStack(FrontPolicy):
     # Median stationary interval before opening in the 30 Hz Stack demos.
     settle_steps = 9
     gradual_release = False
+    rescan_home = False
     # URDF fingertip frame height above the tabletop, not cube center height.
     pickup_height_m = 0.028
+    # In-plane distance from the cube center back to the fingertip frame.
+    pickup_offset_m = 0.021
     wrist_reserve_rad = 0.25
     # Learned from 380 visually inspected placements (fit_release.py).
     # Drift in meters at 23 cm reach, radial slope and transverse drift.
@@ -108,7 +111,7 @@ class CameraStack(FrontPolicy):
         major = np.argmax(np.abs(xy))
         axis[major] = np.sign(xy[major])
         axis = Rotation.from_euler("z", yaw).apply(axis)
-        target_xy = xy - 0.021 * axis[:2]
+        target_xy = xy - self.pickup_offset_m * axis[:2]
         for tilt in (0, -10, 10):
             approach, err = self._solve([*target_xy, 0.080], HOME[:5], tilt, axis)
             if err > 0.010:
@@ -220,6 +223,14 @@ class CameraStack(FrontPolicy):
         self.front_shift_px = np.zeros(2)
         try:
             yield from self._stack_phases(observe)
+            # Only a failed initial localization can trigger this single retry.
+            # A later failure could leave a cube in the gripper.
+            if self.rescan_home and self.pickup_xy is None:
+                q = observe()["state"]["right_arm"].copy()
+                if np.allclose(q, HOME, atol=.04, rtol=0):
+                    q[0] = .65
+                    yield Waypoint("survey", q, 32)
+                    yield from self._stack_phases(observe)
         finally:
             self.locator = initial_locator
 
