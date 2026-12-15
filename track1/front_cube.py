@@ -61,7 +61,7 @@ class FrontCubeLocator:
         projected = self._project(corners, self.intrinsics, self.world_to_camera)
         return np.r_[projected.min(axis=0), projected.max(axis=0)]
 
-    def locate(self, rgb, color="red", *, max_residual_px=4):
+    def locate(self, rgb, color="red", *, max_residual_px=4, allow_hidden_top=False):
         observed = self._bounds(rgb, color)
         if observed is None:
             return None
@@ -76,6 +76,14 @@ class FrontCubeLocator:
             return self._projected_bounds(corners) - observed
 
         fit = least_squares(residual, initial[:2])
+        # Lift can lose the top of the red silhouette near the parked arm.
+        # Only accept a short inward truncation with three consistent edges.
+        if (allow_hidden_top and fit.success and fit.fun[1] < 0
+                and np.max(np.abs(fit.fun)) > max_residual_px):
+            retry = least_squares(lambda xy: residual(xy)[[0, 2, 3]], fit.x)
+            if (retry.success and np.max(np.abs(retry.fun)) <= 2
+                    and -12 <= residual(retry.x)[1] < 0):
+                return retry.x
         if not fit.success or np.linalg.norm(fit.fun, ord=np.inf) > max_residual_px:
             return None
         return fit.x
