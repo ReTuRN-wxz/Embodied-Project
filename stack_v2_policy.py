@@ -129,8 +129,7 @@ class DummyPolicy:
         self.joints, self.images, self.reading = q, images, None
         self.controller.record_width(q[5])
         if self.plan is None:
-            from track1.real_front import check_view
-            check_view(self.calibration,images["front"],"stack")
+            self.table_fit = self.controller.align_front(self.calibration, images["front"], "stack")
             self.command = q.copy()
             self.plan = self.controller.phases(self._observe)
         limit = np.r_[TARGET_DELTA_LIMIT[:5], 1.5]

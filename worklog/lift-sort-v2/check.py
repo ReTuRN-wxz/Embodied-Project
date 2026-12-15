@@ -15,13 +15,13 @@ home = {"left_arm":[-4.34,-93.55,91.68,70.69,-2.18,14.37],
         "right_arm":[8.83,-87.42,89.96,70.31,3.60,22.48]}
 
 
-def test(folder, task, empty=False, stuck=False):
+def test(folder, task, empty=False, stuck=False, visual=False):
     dual = task == "sort"
     sides = list(home) if dual else ["right_arm"]
     cam = folder/"cam.json"
     k = [[600,0,320],[0,600,240],[0,0,1]]
     t = [[1,0,0,-.23],[0,-1,0,.179 if dual else 0],[0,0,-1,.5]]
-    cam.write_text(json.dumps(dict(front_K=k,front_from_base=t)))
+    cam.write_text(json.dumps(dict(front_K=k, front_from_base=t, visual_feedback=visual)))
     os.environ[task.upper()+"_V2_CALIBRATION"] = str(cam)
     policy = PolicyFileAdapter(root/"lift_sort_v2_policy.py")
     policy.reset(task, normalized=True)
@@ -49,8 +49,9 @@ def test(folder, task, empty=False, stuck=False):
                 width = 28 if s=="left_arm" else 31
                 if p.phase.endswith(("close","lift","carry","lower")):
                     q[5] = max(width,q[5])
-                if stuck and p.phase.endswith("release"):
-                    q[5] = width
+                if p.phase.endswith("release"):
+                    # Delay the feedback by the equivalent of two 1.5% ticks.
+                    q[5] = width if stuck else max(width, q[5]-3.)
             state[s] = q
         if not phases or phases[-1]!=p.phase:
             phases.append(p.phase)
@@ -58,6 +59,9 @@ def test(folder, task, empty=False, stuck=False):
         if p.done:
             print(task,step,phases)
             assert phases[-1] == ("left_park" if dual else "right_lift")
+            if dual and visual:
+                for side in ("left", "right"):
+                    assert phases.index(side+"_clear")+1 == phases.index(side+"_retreat")
             return
     raise AssertionError("Timeout")
 
@@ -69,6 +73,7 @@ with TemporaryDirectory() as d:
     os.environ["LIFT_V2_FOLLOWER"] = str(follower)
     for task in ("lift","sort"):
         test(folder,task)
+        test(folder, task, visual=True)
         try:
             test(folder,task,empty=True)
         except RuntimeError as e:
@@ -76,7 +81,7 @@ with TemporaryDirectory() as d:
         else:
             raise AssertionError("Missed empty grasp")
     try:
-        test(folder,"sort",stuck=True)
+        test(folder,"sort",stuck=True,visual=True)
     except RuntimeError as e:
         assert "release" in str(e)
     else:

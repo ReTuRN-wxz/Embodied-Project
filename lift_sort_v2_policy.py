@@ -88,25 +88,64 @@ class DummyPolicy:
     def _observe(self):
         return {"state": {"arm": self.q[self.side]}, "image": {"front": self.rgb}}
 
+    def _path(self, arm, color, side, xy, axis):
+        if self.dual:
+            yield from CameraSort._phases(arm, self._observe, color, side, xy, axis=axis)
+        else:
+            path, _ = arm.plan(xy, axis=axis)
+            yield from path
+
     def _sequence(self):
+        from track1.pickup_feedback import face_axis, recheck, table_pose
+        self.adjustments = []
         for side in reversed(self.sides):
             self.side = side
             arm = self.arms[side]
             color = "red" if side == "right" else "green"
-            xy = arm.locator.locate(self.rgb, color, allow_hidden_top=not self.dual)
+            pose = None
+            if arm.visual_feedback:
+                pose = table_pose(arm, self.rgb, color, self.q[side], lift=not self.dual, initial=True)
+            if pose is None:
+                xy = arm.locator.locate(self.rgb, color, allow_hidden_top=not self.dual)
+                axis = None
+            else:
+                xy, yaw = pose
+                axis = face_axis(xy - arm.origins[side][:2], yaw)
             lo, hi = (.101, .257) if self.dual else (-.083, .083)
             if xy is None or not (.15 <= xy[0] <= .314 and lo <= xy[1] <= hi):
                 raise RuntimeError(f"Check {color} RGB and front calibration")
-            if self.dual:
-                path = CameraSort._phases(arm, self._observe, color, side, xy)
-            else:
-                path, _ = arm.plan(xy)
+            path = self._path(arm, color, side, xy, axis)
+            if pose is not None:
+                approach = next(path, None)
+                if approach is None:
+                    raise RuntimeError(f"{side} pickup out of reach")
+                yield approach
+                new = recheck(arm, self.rgb, color, self.q[side], xy, yaw)
+                if new is not None:
+                    if not (.15 <= new[0] <= .314 and lo <= new[1] <= hi):
+                        raise RuntimeError(f"{side} target moved outside region")
+                    self.adjustments.append((side, ((new-xy)*1000).tolist()))
+                    path = self._path(arm, color, side, new, axis)
             last = None
             for wp in path:
                 if wp.phase in ("lift", "release") and not arm._has_grip(self.q[side]):
                     raise RuntimeError(f"{side} grasp not confirmed")
-                if wp.phase == "retreat" and self.q[side][5] <= arm.profile["band"][1]:
-                    raise RuntimeError(f"{side} release not confirmed")
+                if wp.phase == "retreat":
+                    minimum = arm.profile["band"][1]
+                    if arm.visual_feedback:
+                        minimum = (minimum + arm.profile["opened"])/2
+                    if self.q[side][5] <= minimum:
+                        raise RuntimeError(f"{side} release not confirmed")
+                    if arm.visual_feedback:
+                        # Move the fixed jaw away from the released face along
+                        # tool +X while lifting, before a longer joint-space retreat.
+                        seed = self.q[side][:5]
+                        reference = arm._tip_transform(seed)
+                        reference[:2, 3] += .003*reference[:2, 0]
+                        clear, error = arm._vertical_target(reference, .006, seed)
+                        if error > .002:
+                            raise RuntimeError(f"{side} clearance out of reach")
+                        yield Waypoint("clear", np.r_[clear, .65], 10)
                 yield wp
                 last = wp.phase
             if last != ("retreat" if self.dual else "lift"):
@@ -141,8 +180,9 @@ class DummyPolicy:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 Image.fromarray(frame).save(path)
                 print("Saved front RGB", path, flush=True)
-            from track1.real_front import check_view
-            check_view(self.cfg,frame,"sort" if self.dual else "lift")
+            self.table_fit = self.arms["right"].align_front(self.cfg, frame, "sort" if self.dual else "lift")
+            if self.dual:
+                self.arms["left"].locator = self.arms["right"].locator
             self.start = self.q.copy()
             self.command = {s:q.copy() for s,q in self.q.items()}
             self.plan = self._sequence()
@@ -161,6 +201,11 @@ class DummyPolicy:
                 travel = np.abs(self.target[:5]-self.command[self.side][:5])
                 ticks = int(np.ceil(np.max(travel/TARGET_DELTA_LIMIT[:5])))
                 self.remaining = max(ticks+5, wp.steps + (9 if wp.phase == "close" else 0))
+                if wp.phase in ("close", "release"):
+                    # Left Sort release travels 38 percentage points. At 1.5 per
+                    # tick it cannot reach the open command in the old 20 ticks.
+                    jaw = abs(self.target[5] - self.command[self.side][5])
+                    self.remaining = max(self.remaining, int(np.ceil(jaw/1.5))+6)
         if not self.done:
             cmd = self.command[self.side]
             limit = np.r_[TARGET_DELTA_LIMIT[:5], 1.5]

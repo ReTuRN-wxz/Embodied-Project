@@ -59,6 +59,7 @@ class CameraStack(FrontPolicy):
     occlusion_tracking = False
     # Refine small errors even with a clear view on a calibrated V2 rig.
     refined_tracking = False
+    visual_feedback = False
     partial_start = False
     clear_start = False
     # Median stationary interval before opening in the 30 Hz Stack demos.
@@ -183,13 +184,24 @@ class CameraStack(FrontPolicy):
     def _refine_measurements(self):
         return (self.occlusion_tracking or self.refined_tracking) and not self.rescan_home
 
-    def _correct_front_center(self, red, samples):
+    def _correct_front_center(self, red, samples, image=None, yaw=0.):
         """Estimate a small front-camera image shift while the open hand is clear."""
         if len(samples) != 2 or np.linalg.norm(samples[0] - samples[1]) >= .0005:
             return False
         wrist = np.mean(samples, axis=0)
         if np.linalg.norm(wrist-red) <= .0015:
             return False
+        if self.visual_feedback and image is not None:
+            # If the current front outline also moved to the wrist estimate,
+            # changing the camera would double the error and move green too.
+            new = silhouette_overlap(self.locator, image, "red", wrist, yaw)
+            old = silhouette_overlap(self.locator, image, "red", red, yaw)
+            if new >= .90 and new > old + .05:
+                if (np.linalg.norm(wrist-red) > .007 or not .15 <= wrist[0] <= .314
+                        or abs(wrist[1]) > .083):
+                    raise RuntimeError("Stack pickup moved outside the local correction range")
+                self.local_shift_mm = ((wrist-red)*1000).tolist()
+                return False
         k = self.locator.intrinsics.copy()
         ex = self.locator.world_to_camera
         points = np.array([[*red, CUBE_HALF], [*wrist, CUBE_HALF]])
@@ -226,8 +238,9 @@ class CameraStack(FrontPolicy):
             for index, (target, steps) in enumerate(path):
                 yield Waypoint("descend", np.r_[target[:5], .60], steps)
                 pair = samples if index == 0 else None
-                seen = self._pickup_center(observe(), red, yaw, pair)
-                if pair is not None and self._correct_front_center(red, pair):
+                reading = observe()
+                seen = self._pickup_center(reading, red, yaw, pair)
+                if pair is not None and self._correct_front_center(red, pair, reading["image"]["front"], yaw):
                     # Use the existing open-jaw clearance and replan, preserving
                     # all descent checks and the two-attempt budget.
                     break
@@ -253,6 +266,7 @@ class CameraStack(FrontPolicy):
     def phases(self, observe):
         initial_locator = self.locator
         self.front_shift_px = np.zeros(2)
+        self.local_shift_mm = None
         try:
             yield from self._stack_phases(observe)
             # Only a failed initial localization can trigger this single retry.
@@ -627,11 +641,11 @@ class CameraSort(FrontPolicy):
     def _sort_grip(self, joints):
         return joints[5] >= 0.05
 
-    def _phases(self, observe, color, side, xy):
+    def _phases(self, observe, color, side, xy, *, axis=None):
         origin = self.origins[side]
         arm_slice = self.slices[side]
         from track1.scripted_sort import plan_sort_pickup
-        pickup = plan_sort_pickup(self, xy - origin[:2])
+        pickup = plan_sort_pickup(self, xy - origin[:2], axis=axis)
         if not pickup:
             return
         yield from pickup
@@ -640,6 +654,9 @@ class CameraSort(FrontPolicy):
             return
         tip = self._tip(joints, origin)
         offset = self._grasp_offset(xy, tip)
+        if axis is not None:
+            heading = np.arctan2(axis[1], axis[0])
+            offset[:3, :3] = offset[:3, :3] @ Rotation.from_euler("z", heading).as_matrix()
         radial = xy - origin[:2]
         lift_xy = xy - 0.002 * radial / np.linalg.norm(radial)
         for height in (0.040, 0.075):
@@ -668,6 +685,7 @@ class CameraSort(FrontPolicy):
         offset = self._refine(reading, color, tip, offset)
         lower, error = self._solve_held_position(
             tip, tip @ offset, [*center, CUBE_HALF + 0.003], joints[:5], origin,
+            preserve_rotation=axis is not None,
         )
         if error > 0.006:
             return

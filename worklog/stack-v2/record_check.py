@@ -36,13 +36,13 @@ for path in (fixture_path, tracked):
 
 # Exercise the copy command entirely in memory. Do not leave a synthetic
 # configuration on disk that could be mistaken for a physical calibration.
-def copy_test(config, reject=None, exists=False):
+def copy_test(config, reject=None, exists=False, robust=False):
     result = MagicMock()
     if exists:
         result.open.side_effect = FileExistsError
     with patch.object(Path, "read_text", return_value=json.dumps(config)):
         try:
-            stack_lab.tracking_copy(Path("example.json"), result)
+            stack_lab.tracking_copy(Path("example.json"), result, robust=robust)
         except SystemExit as exc:
             assert reject is not None and reject in str(exc)
             result.open.return_value.__enter__.return_value.write.assert_not_called()
@@ -50,12 +50,16 @@ def copy_test(config, reject=None, exists=False):
     assert reject is None
     result.open.assert_called_once_with("x")
     written = result.open.return_value.__enter__.return_value.write.call_args.args[0]
-    assert json.loads(written) == dict(config, rigid_tracking=True, cross_view=True)
+    expected = dict(config, rigid_tracking=True, cross_view=True)
+    if robust:
+        expected.update(auto_table=True, visual_feedback=True)
+    assert json.loads(written) == expected
 
 
 sample = dict(fixture, offline_only=False, wrist_from_tip=np.eye(3, 4).tolist(),
               jaw_profile={"width": 31.}, recorded_view="stack")
 copy_test(sample)
+copy_test(sample, robust=True)
 copy_test(sample, "already exists", exists=True)
 copy_test(dict(sample, offline_only=True), "Offline test fixture")
 copy_test(dict(sample, recorded_view="sort"), "Stack calibration")

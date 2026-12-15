@@ -68,6 +68,8 @@ def evaluate(args):
             try:
                 view = identify(rgb, task)
                 cfg = dict(profile(view), recorded_view=view, offline_only=True)
+                if getattr(args, "robust", False):
+                    cfg.update(auto_table=True, visual_feedback=True)
                 if task == "stack":
                     # Neither wrist geometry nor wrist pixels are consulted
                     # before the first approach. Always flag this file offline.
@@ -105,6 +107,7 @@ if __name__ == "__main__":
     parser.add_argument("data", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--frames", type=Path, default=ROOT/"runs/front-real")
+    parser.add_argument("--robust", action="store_true", help="Check tape and visual feedback flags")
     ns = parser.parse_args()
     sys.path.insert(0, str(ns.console.resolve() / "scripts"))
     ns.output.mkdir(parents=True, exist_ok=False)

@@ -31,7 +31,7 @@ def configure(camera, name):
     camera.set_perspective_parameters(.01,5,k[0,0],k[1,1],k[0,2],k[1,2],0)
 
 
-def identify(rgb, task):
+def _match(rgb, task):
     """Match inner vertical stripes and the two horizontal stripes in raw RGB."""
     if rgb.shape != (480,640,3) or rgb.dtype != np.uint8:
         raise ValueError("Need the original 640x480 RGB frame")
@@ -56,8 +56,13 @@ def identify(rgb, task):
                   "sort":[190,437,102,363],"sort_late":[220,465,98,357]}
     choices = ("sort","sort_late") if task=="sort" else (task,)
     delta,name = min((np.max(np.abs(np.subtract(xy,references[n]))),n) for n in choices)
-    if delta>6:
-        raise ValueError(f"Unexpected table alignment {xy}, recalibrate before use")
+    return name, float(delta)
+
+
+def identify(rgb, task):
+    name, delta = _match(rgb, task)
+    if delta > 6:
+        raise ValueError(f"Unexpected table alignment ({delta:.1f} px), recalibrate before use")
     return name
 
 
@@ -75,7 +80,15 @@ class TableLocator(FrontCubeLocator):
         if color=="red":
             mask = (r>60) & (r-np.maximum(g,b)>cls.red_difference) & (r>cls.red_ratio*np.maximum(g,b))
         elif color=="green":
-            mask = (g>65) & (g-np.maximum(r,b)>18) & (g>1.10*np.maximum(r,b))
+            other = np.maximum(r, b)
+            contrast = g-other
+            mask = (g > 65) & (contrast > 18) & (g > 1.10*other)
+            # A green cast can connect a large patch of tabletop to the mask.
+            # Estimate its tint from bright, nearly neutral pixels only.
+            if np.count_nonzero(mask) > mask.size*.08:
+                background = contrast[(other > 110) & (np.abs(contrast) < 50)]
+                if background.size > mask.size*.2:
+                    mask &= contrast > np.median(background)+16
         else:
             raise ValueError(color)
         groups,n = label(mask,np.ones((3,3)))
@@ -212,9 +225,23 @@ if __name__ == "__main__":
                         help="Use wrist compensation with a verified Stack wrist calibration")
     parser.add_argument("--rigid-tracking",action="store_true",
                         help="Use bounded Stack wrist tracking with measured wrist intrinsics and mount")
+    parser.add_argument("--robust", action="store_true",
+                        help="Verify tape now and at each start, enable bounded visual feedback")
     args = parser.parse_args()
-    name = identify(np.array(Image.open(args.frame).convert("RGB")),args.task)
-    cfg = dict(profile(name),recorded_view=name)
+    rgb = np.array(Image.open(args.frame).convert("RGB"))
+    name = _match(rgb, args.task)[0] if args.robust else identify(rgb, args.task)
+    cfg = dict(profile(name), recorded_view=name)
+    if args.robust:
+        from track1.stack_v2 import Rectifier
+        from track1.table_alignment import align_view
+        rectify = Rectifier(np.asarray(cfg["front_K"]), cfg["front_dist"], cfg["rectified_K"])
+        loc = FrontCubeLocator(cfg["rectified_K"], cfg["front_from_base"])
+        _, report = align_view(loc, rectify, rgb, args.task, name)
+        print("Table alignment", report)
+        # Save the prior only. Each episode recomputes its own correction.
+        cfg.update(auto_table=True, visual_feedback=True)
+        if args.task == "stack":
+            args.rigid_tracking = args.cross_view = True
     if args.base:
         original = json.loads(args.base.read_text())
         if offline_camera(args.base, original):

@@ -117,6 +117,23 @@ class ConsoleStack(CameraStack):
         }
         self.cross_view_calibration = calibration.get("cross_view") is True
         self.refined_tracking = self.rigid_tracking and self.cross_view_calibration
+        for name in ("auto_table", "visual_feedback"):
+            if type(calibration.get(name, False)) is not bool:
+                raise ValueError(f"{name} must be a boolean")
+        self.visual_feedback = calibration.get("visual_feedback", False)
+        self.occlusion_tracking = self.refined_tracking and self.visual_feedback
+
+    def align_front(self, cfg, rgb, task):
+        """Validate once per episode before allowing the first target."""
+        from track1.real_front import check_view
+        if not cfg.get("auto_table") or np.any(cfg.get("correction_mm", [0, 0])):
+            check_view(cfg, rgb, task)
+            return None
+        from track1.table_alignment import align_view
+        self.locator, report = align_view(self.locator, self.rectify["front"], rgb, task,
+                                          cfg.get("recorded_view"))
+        print("Table alignment", report, flush=True)
+        return report
 
     def _green_pose(self, image):
         xy, quality = super()._green_pose(image)

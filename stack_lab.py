@@ -19,7 +19,7 @@ LAB = ROOT/"runs"/"stack-lab"
 SETTINGS = LAB/"local.json"
 
 
-def tracking_copy(source, output):
+def tracking_copy(source, output, *, robust=False):
     """Opt in without replacing a measured front camera with a recording prior."""
     from track1.stack_v2 import intrinsics, extrinsics
     cfg = json.loads(source.read_text())
@@ -36,6 +36,8 @@ def tracking_copy(source, output):
         except (TypeError, ValueError) as exc:
             raise SystemExit(f"Invalid {key}. {exc}") from exc
     cfg.update(rigid_tracking=True, cross_view=True)
+    if robust:
+        cfg.update(auto_table=True, visual_feedback=True)
     payload = json.dumps(cfg, indent=2, allow_nan=False)
     try:
         with output.open("x") as stream:
@@ -67,7 +69,8 @@ def preflight(cfg, video):
     active = adapter.policy.controller
     report_mount(cfg["urdf"], camera)
     print("Stack settings", dict(cross_view=active.cross_view_calibration,
-                                 rigid_tracking=active.rigid_tracking, encoder_contact=active.encoder_contact))
+                                 rigid_tracking=active.rigid_tracking, encoder_contact=active.encoder_contact,
+                                 auto_table=camera.get("auto_table", False), visual_feedback=active.visual_feedback))
     if video:
         rec.av.codec.Codec("libx264","w")
     missing = [m for m in ("cv2", "tkinter", "PIL.ImageTk", "lerobot", "serial")
@@ -121,6 +124,7 @@ def main():
     tracking = commands.add_parser("tracking", help="Create an opt-in copy of measured Stack calibration")
     tracking.add_argument("source", type=Path)
     tracking.add_argument("output", type=Path)
+    tracking.add_argument("--robust", action="store_true", help="Enable tape alignment and visual feedback")
     setup = commands.add_parser("setup")
     setup.add_argument("console", type=Path)
     setup.add_argument("camera", type=Path)
@@ -135,7 +139,7 @@ def main():
     mark.add_argument("reason", nargs="?", default="")
     args = parser.parse_args()
     if args.cmd == "tracking":
-        return tracking_copy(args.source, args.output)
+        return tracking_copy(args.source, args.output, robust=args.robust)
     LAB.mkdir(parents=True,exist_ok=True)
     if args.cmd == "mark":
         return label(args.episode,args.result,args.reason)

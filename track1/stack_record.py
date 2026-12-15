@@ -112,6 +112,7 @@ class Episode:
         if not self.count:
             self.items.put(("settings", dict(scale=policy.scale.tolist(), jaw_profile=c.profile,
                 pickup_height_m=c.pickup_height_m, cross_view=c.cross_view_calibration,
+                table_fit=getattr(policy, "table_fit", None), active_front_from_base=c.locator.world_to_camera.tolist(),
                 calibration=policy.calibration, joint_order=JOINT_NAMES, video=self.video)))
         images = None
         if self.video and not self.video_error:
@@ -124,6 +125,7 @@ class Episode:
                       latency_ms=round(latency, 3), width_ticks=c.held_ticks,
                       red=getattr(c,"pickup_xy",None), green=getattr(c,"goal_xy",None),
                       shift=getattr(c,"front_shift_px",np.zeros(2)).tolist(),
+                      local_shift=getattr(c, "local_shift_mm", None),
                       alignment=getattr(c,"last_alignment",None), visual=getattr(c,"inspection",None))
         self.items.put(("sample", (sample, state, None if target is None else target.tolist(), images)))
         self.count += 1
@@ -151,7 +153,8 @@ class Episode:
                 states = table("states.csv", columns)
                 actions = table("actions.csv", columns)
                 perception = table("perception.csv", ["index","time","phase","red_x_m","red_y_m",
-                    "green_x_m","green_y_m","shift_x_px","shift_y_px","width_ticks","latency_ms","video_ms"])
+                    "green_x_m","green_y_m","shift_x_px","shift_y_px","width_ticks","latency_ms","video_ms",
+                    "pickup_dx_mm","pickup_dy_mm"])
                 events = files.enter_context((self.path/"events.jsonl").open("w", buffering=1))
                 videos = []
                 first, ms, next_preview = None, -1, 0
@@ -194,7 +197,7 @@ class Episode:
                             self.slots.release()
                         row["video_ms"] = ms if images else None
                         perception.writerow([*key,self.last,*red,*green,*row["shift"],row["width_ticks"],
-                                             row["latency_ms"], row["video_ms"]])
+                                             row["latency_ms"], row["video_ms"], *(row["local_shift"] or [None, None])])
                         print(json.dumps(dict(event="policy_sample", **row)), file=events)
                         if stamp >= next_preview:
                             next_preview = stamp+.5
