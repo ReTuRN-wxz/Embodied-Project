@@ -1,5 +1,7 @@
 # SO-101 Track 1
 
+**[Swap V2](worklog/2026-12-15-swap-v2.md)** | Paired simulation trials, console checks and hardware handoff
+
 **[Sequential dual-arm Swap](worklog/2026-12-15-swap.md)** | Simulation results, MP4 replay commands and hardware assumptions
 
 **Word arithmetic in simulation** · [Timed trials](worklog/2026-12-14-arithmetic.csv) · [Run the sequential task](track1/arithmetic/README.md)
