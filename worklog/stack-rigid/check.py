@@ -1,0 +1,88 @@
+"""Deterministic Stack tracking checks. No renderer, robot or course data required."""
+from types import SimpleNamespace
+
+import numpy as np
+from scipy.spatial import ConvexHull
+from scipy.spatial.transform import Rotation
+
+from track1.arm_spec import CUBE_HALF
+from track1.front_cube import FrontCubeLocator
+from track1.front_policy import CameraStack
+from track1.stack_tracking import green_pose, silhouette_overlap, wrist_center
+
+
+def frame(locator, pose, color):
+    corners = (locator.corners - [0, 0, CUBE_HALF]) @ pose[:3, :3].T + pose[:3, 3]
+    uv = locator._project(corners, locator.intrinsics, locator.world_to_camera)
+    planes = ConvexHull(uv).equations
+    rows, cols = np.indices((480, 640))
+    mask = np.ones(rows.shape, bool)
+    for a, b, c in planes:
+        mask &= a * (cols + .5) + b * (rows + .5) + c <= 0
+    image = np.zeros((480, 640, 3), dtype=np.uint8)
+    image[mask] = color
+    return image
+
+
+def support():
+    k = np.array([[330., 0, 320], [0, 330., 240], [0, 0, 1.]])
+    ex = np.array([[0, 1., 0, -.16], [1., 0, 0, -.25], [0, 0, -1., .39]])
+    loc = FrontCubeLocator(k, ex)
+    p = SimpleNamespace(locator=loc)
+    pose = np.eye(4)
+    pose[:3, 3] = [.219, -.042, .015]
+    for yaw in [-.58, 0., .29, .7]:
+        pose[:3, :3] = Rotation.from_euler("z", yaw).as_matrix()
+        image = frame(loc, pose, [10, 180, 30])
+        xy, score = green_pose(p, image)
+        assert score >= .90 and np.linalg.norm(xy - pose[:2, 3]) < .0007
+        masked = image.copy()
+        masked[:int(np.median(np.where(masked[:, :, 1])[0])), :] = 0
+        assert silhouette_overlap(loc, masked, "green", xy, yaw) < .70
+        assert green_pose(p, masked)[1] < .8
+    assert green_pose(p, np.zeros_like(image)) == (None, 0.)
+
+
+def tracking():
+    k = np.array([[515., 0., 320.], [0., 515., 240.], [0., 0., 1.]])
+    ex = np.c_[Rotation.from_euler("x", 25., degrees=True).as_matrix(),
+               [.0079, .02178, .0434]]
+    loc = FrontCubeLocator(k, ex)
+    pose = np.eye(4)
+    pose[:3, :3] = Rotation.from_euler("xyz", [179.7, -1.5, 179.6], degrees=True).as_matrix()
+    pose[:3, 3] = [-.0176, -.0002, .0127]
+    image = frame(loc, pose, [190, 25, 25])
+    assert np.any(image[-1]) and np.any(image[:, 0])
+    prior = pose.copy()
+    for dx in [-.0023, .0015]:
+        prior[:3, 3] = pose[:3, 3] + [dx, -.0004, -.0005]
+        original = prior.copy()
+        result = wrist_center(loc, image, k, ex, prior)
+        assert result is not None and np.linalg.norm(result[:3, 3] - pose[:3, 3]) < .00025
+        np.testing.assert_array_equal(result[:3, :3], prior[:3, :3])
+        np.testing.assert_array_equal(prior, original)
+
+    other = pose.copy()
+    other[0, 3] += .012
+    wrong = frame(loc, other, [190, 25, 25])
+    assert wrist_center(loc, wrong, k, ex, pose) is None
+    assert wrist_center(loc, image, k, np.eye(3, 4), pose) is None
+    blank = np.zeros_like(image)
+    assert wrist_center(loc, blank, k, ex, pose) is None
+    policy = object.__new__(CameraStack)
+    policy.locator, policy.wrist_intrinsics, policy.wrist_from_tip = loc, k, ex
+    policy.rigid_tracking = True
+    tip = np.eye(4)
+    tip[:3, :3] = Rotation.from_euler("y", -.2).as_matrix()
+    tip[:3, 3] = [.18, -.03, .12]
+    held = policy._read_held({"image": {"wrist": blank}}, tip, prior)
+    np.testing.assert_allclose(held, tip @ prior)
+    held = policy._read_held({"image": {"wrist": image}}, tip, prior)
+    np.testing.assert_allclose(held[:3, :3], (tip @ prior)[:3, :3])
+    assert np.linalg.norm((held - tip @ pose)[:3, 3]) < .00025
+
+
+if __name__ == "__main__":
+    support()
+    tracking()
+    print("Passed rotated support, occlusion, wrist clipping, translation and FK fallback checks.")

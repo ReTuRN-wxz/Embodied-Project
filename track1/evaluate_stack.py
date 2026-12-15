@@ -85,6 +85,8 @@ def main():
     parser.add_argument("--render-seeds", nargs="+", type=int, default=[])
     parser.add_argument("--rescan-home", action=argparse.BooleanOptionalAction, default=None,
                         help="Move aside once if the simulated home pose occludes the red cube")
+    parser.add_argument("--rigid-tracking", action=argparse.BooleanOptionalAction, default=None,
+                        help="Keep grasp orientation and fit wrist translation. Default on for the Stack camera profile")
     parser.add_argument("--gradual-release", action="store_true",
                         help="Stage the simulated jaw opening before retracting")
     parser.add_argument("--offset-mm", choices=(17,19,20,21,22,23,25), type=int,
@@ -104,6 +106,10 @@ def main():
         args.rescan_home = args.front_rgb and args.front_profile == "stack"
     if args.rescan_home and not (args.front_rgb and args.front_profile == "stack"):
         parser.error("--rescan-home needs --front-rgb --front-profile stack")
+    if args.rigid_tracking is None:
+        args.rigid_tracking = args.front_rgb and args.front_profile == "stack"
+    if args.rigid_tracking and not args.front_rgb:
+        parser.error("--rigid-tracking requires --front-rgb")
     if args.gradual_release and not args.front_rgb:
         parser.error("--gradual-release requires --front-rgb")
     if args.offset_mm is not None and not args.front_rgb:
@@ -133,6 +139,7 @@ def main():
         controller.cross_view_calibration = args.cross_view
         controller.gradual_release = args.gradual_release
         controller.rescan_home = args.rescan_home
+        controller.rigid_tracking = args.rigid_tracking
         if args.offset_mm is not None:
             controller.pickup_offset_m = args.offset_mm / 1000
         if args.pickup_mm is not None:
@@ -160,6 +167,7 @@ def main():
         "cross_view": args.cross_view,
         "gradual_release": args.gradual_release,
         "rescan_home": args.rescan_home,
+        "rigid_tracking": args.rigid_tracking,
         "pickup_height_m": controller.pickup_height_m if args.front_rgb else None,
         "pickup_offset_m": controller.pickup_offset_m if args.front_rgb else None,
         "config": asdict(env.config),

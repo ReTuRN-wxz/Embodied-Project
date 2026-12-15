@@ -5,6 +5,7 @@ from scipy.spatial.transform import Rotation
 
 from track1.front_cube import FrontCubeLocator
 from track1.stack_inspection import fit_observed_cube, inspect_stack
+from track1.stack_tracking import green_pose, silhouette_overlap, wrist_center
 from track1.arm_spec import CUBE_HALF, HOME
 from track1.scripted_lift import ArmPlanner, Waypoint
 
@@ -48,6 +49,8 @@ class FrontPolicy(ArmPlanner):
 class CameraStack(FrontPolicy):
     # Nominal target offset before the measured near-seat correction.
     placement_bias_m = 0.002
+    rigid_tracking = False
+    clear_start = False
     # Median stationary interval before opening in the 30 Hz Stack demos.
     settle_steps = 9
     gradual_release = False
@@ -77,6 +80,10 @@ class CameraStack(FrontPolicy):
         return joints[5] >= .05
 
     def _read_held(self, reading, tip, offset):
+        if self.rigid_tracking:
+            measured = wrist_center(self.locator, reading["image"]["wrist"],
+                                    self.wrist_intrinsics, self.wrist_from_tip, offset)
+            return tip @ (offset if measured is None else measured)
         prior = tip @ offset
         wrist_extrinsics = self.wrist_from_tip @ np.linalg.inv(tip)
         measured = self.locator.refine_held_pose(
@@ -147,8 +154,11 @@ class CameraStack(FrontPolicy):
             reading["image"]["front"], self.locator.intrinsics,
             self.locator.world_to_camera, prior, yaw,
         )
-        if (calibration_samples is not None and wrist is not None and front is not None
-                and tip[2, 3] > .050 and np.linalg.norm(front - prior) < .0008):
+        # At the two high waypoints a jaw can already hide one front edge.
+        # A complete initial silhouette remains a valid front reference here.
+        # Still require two agreeing wrist views before changing calibration.
+        if (calibration_samples is not None and wrist is not None and tip[2, 3] > .050
+                and (self.clear_start or (front is not None and np.linalg.norm(front - prior) < .0008))):
             calibration_samples.append(wrist)
         if wrist is not None and front is not None and np.linalg.norm(wrist - front) > .003:
             return None
@@ -251,22 +261,37 @@ class CameraStack(FrontPolicy):
     def _stack_phases(self, observe):
         self.pickup_xy = self.goal_xy = self.inspection = None
         self.last_alignment = None
+        self.clear_start = False
         image = observe()["image"]["front"]
         # A coarse red box is only a seed. Edge fitting and descent verification
         # below still have to accept it before the jaws can close.
         red = self.locator.locate(image, max_residual_px=10)
-        green = self.locator.locate(image, "green", max_residual_px=10)
         if red is None:
             return
         red, yaw = self._initial_pose(image, red)
         if red is None:
             return
+        if self.rigid_tracking:
+            green, quality = green_pose(self, image)
+            self.clear_start = silhouette_overlap(self.locator, image, "red", red, yaw) >= .90
+            # Request the existing single home rescan before moving to pick.
+            # Console arms never execute this simulation-only survey.
+            if (self.rescan_home and (quality < .90 or not self.clear_start)
+                    and np.allclose(observe()["state"]["right_arm"], HOME, atol=.04, rtol=0)):
+                return
+            if quality < .80:
+                return
+        else:
+            green = self.locator.locate(image, "green", max_residual_px=10)
         self.pickup_xy = red.tolist()
         self.goal_xy = None if green is None else green.tolist()
         result = yield from self._guarded_pickup(observe, red, yaw)
         if np.any(self.front_shift_px):
-            # Refresh the fallback as well: green can be hidden after lift.
-            green = self.locator.locate(image, "green", max_residual_px=10)
+            # Reproject the original green outline with the corrected camera.
+            if self.rigid_tracking:
+                green, quality = green_pose(self, image)
+            else:
+                green = self.locator.locate(image, "green", max_residual_px=10)
         if result is None:
             return
         red, lift = result
@@ -286,9 +311,19 @@ class CameraStack(FrontPolicy):
         tip = self._tip(joints, origin)
         held = self._read_held(reading, tip, offset)
         offset = np.linalg.solve(tip, held)
-        green_update = self.locator.locate(reading["image"]["front"], "green")
-        if green_update is not None:
-            green = green_update
+        if self.rigid_tracking:
+            # A partly hidden green cube can move the apparent center by
+            # several millimeters. Keep the clearer support observation.
+            if quality < .93:
+                update, score = green_pose(self, reading["image"]["front"])
+                if score > quality:
+                    green, quality = update, score
+            if quality < .80:
+                return
+        else:
+            green_update = self.locator.locate(reading["image"]["front"], "green")
+            if green_update is not None:
+                green = green_update
         if green is None:
             return
         self.goal_xy = green.tolist()
