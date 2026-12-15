@@ -30,13 +30,17 @@ from .oriented import Oriented
 from .digit_policy import Digits, Inventory
 from .registered import Registered
 from .retry import Retry
+from .compact import Compact
+from .recheck import Recheck
+from .flow import Flow
 
 SEARCH = {"active":Active, "fusion":Fusion, "adaptive":Adaptive, "selective":Selective,
           "explore":Explorer, "coverage":Explorer, "tracked":Tracked, "retrieval":Retrieval,
           "persistent":Persistent, "access":Access, "border":Border, "sweep":Sweep,
           "reserve":Reserve,"tempo":Tempo,"parallax":Parallax,"catalogue":Catalogue,
           "oriented":Oriented, "digits":Digits, "inventory":Inventory, "fresh":Digits,
-          "registered":Registered, "retry":Retry}
+          "registered":Registered, "retry":Retry, "compact":Compact,
+          "recheck":Recheck, "flow":Flow}
 DIGITAL = {name for name,policy in SEARCH.items() if issubclass(policy,Active)}
 
 

@@ -43,7 +43,7 @@ def oriented_patch(arm,view):
     return names,cost,np.array(axes)
 
 
-def resolve(letter,a,b):
+def resolve(letter,a,b,*,margin=.10):
     """Use an unambiguous letter axis only to break a 6 versus 9 tie."""
     if a is None or b is None:
         return None
@@ -51,7 +51,7 @@ def resolve(letter,a,b):
     scores = cost[:,names.index(letter)]
     i = scores.argmin()
     if (scores[i]>.18 or scores[i]>cost.min()+.001
-            or np.partition(scores,1)[1]-scores[i]<.10):
+            or np.partition(scores,1)[1]-scores[i]<margin):
         return None
     names,cost,axes2 = b
     first,second,other = cost.min(axis=0).argsort()[:3]

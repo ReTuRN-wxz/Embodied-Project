@@ -41,6 +41,8 @@ class Replay:
         self.pulling = False
 
     def update(self, env, action, agent, data):
+        if action in {"direct","partial_read","recovery"}:
+            return
         if action == "decision":
             self.decision = data
             self.pulling = False
@@ -75,6 +77,7 @@ class Replay:
             "miss": "Release and try a different approach",
             "mismatch": "Paint changed   /   discard this association",
             "uncertain": "Reading uncertain    /    leave memory unchanged",
+            "recheck": "Check another wrist angle    /    "+(data.get("observed") or "unclear"),
             "stage": "Check the staging location",
             "learned": f"Pair recorded    /    {glyph} and {data.get('observed')}",
             "read": f"{glyph}  maps to  {data.get('observed','')}",

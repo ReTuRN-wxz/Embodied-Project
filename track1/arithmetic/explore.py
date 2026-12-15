@@ -188,6 +188,9 @@ class Explorer(Controller):
     def resolve_single(self,option,marks,view,lift_joints):
         return marks
 
+    def reinspect(self,option,marks,poses,views,lift,grip):
+        return marks
+
     def probe(self, option, way):
         face, left = option.face, option.left
         dst, place = self.destination(option)
@@ -234,6 +237,8 @@ class Explorer(Controller):
             marks = self.resolve_pair(marks,views)
         elif len(poses)==1 and len(marks)==2 and grip():
             marks = self.resolve_single(option,marks,(wrist,self.joints,left),lift_joints)
+        if len(marks)==2 and None in marks and grip():
+            marks = self.reinspect(option,marks,poses,views,lift_joints,grip)
         valid = (len(marks)==2 and grip() and self.compatible(*marks))
         if valid:
             self.remember(*marks)
