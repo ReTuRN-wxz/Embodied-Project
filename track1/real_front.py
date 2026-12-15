@@ -122,7 +122,7 @@ def check_view(cfg, rgb, task):
             raise ValueError(f"Expected {cfg['recorded_view']}, saw {found}. Refit the front camera")
 
 
-def silhouette_pose(locator, image, seed, *, color="red", mask=TableLocator):
+def silhouette_pose(locator, image, seed, *, color="red", mask=TableLocator, inset=0):
     """Fallback for a printed cube. Compare the entire mask to the projected solid."""
     from scipy.optimize import least_squares
     from scipy.spatial import ConvexHull
@@ -134,6 +134,14 @@ def silhouette_pose(locator, image, seed, *, color="red", mask=TableLocator):
     low, high = pixels.min(0), pixels.max(0)
     if np.any(high-low>72) or np.any(low<3) or np.any(high>[636,476]):
         return None
+    if inset:
+        from scipy.ndimage import binary_erosion
+        region = np.zeros(image.shape[:2], dtype=bool)
+        u, v = pixels.astype(int).T
+        region[v, u] = True
+        pixels = np.column_stack(np.where(binary_erosion(region, iterations=inset))[::-1]) + .5
+        if len(pixels) < 500:
+            return None
     # Match support lines of the two convex silhouettes in 32 directions.
     theta = np.arange(32)*np.pi/16
     directions = np.stack([np.cos(theta),np.sin(theta)])
@@ -165,6 +173,30 @@ def silhouette_pose(locator, image, seed, *, color="red", mask=TableLocator):
     if iou < .80:
         return None
     return best.x[:2], (angle+np.pi/4)%(np.pi/2)-np.pi/4
+
+
+def inset_red_pose(locator, image, seed):
+    """Recover a coherent one-pixel color fringe on a printed red cube.
+
+    Only for a failed initial Stack view. Two color masks must agree on a
+    nearby pose, and the original, unmodified silhouette must still agree
+    with the full projected cube. Do not invent corners behind a jaw.
+    """
+    from track1.stack_tracking import silhouette_overlap
+    a = silhouette_pose(locator, image, seed, mask=LetterLocator, inset=1)
+    if a is None or np.linalg.norm(a[0] - seed) > .0025:
+        return None
+    # The wider color band can include one more pixel of chroma bleed.
+    b = silhouette_pose(locator, image, seed, mask=TableLocator, inset=1)
+    if b is None:
+        b = silhouette_pose(locator, image, seed, mask=TableLocator, inset=2)
+    if b is None or np.linalg.norm(a[0] - b[0]) > .001:
+        return None
+    # Two adjacent faces of a square give equivalent headings.
+    heading_delta = (b[1] - a[1] + np.pi/4) % (np.pi/2) - np.pi/4
+    if abs(heading_delta) > .05 or silhouette_overlap(locator, image, "red", *a) < .80:
+        return None
+    return a
 
 
 if __name__ == "__main__":

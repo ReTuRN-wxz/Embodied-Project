@@ -158,3 +158,17 @@ python worklog/stack-rigid/check.py
 Use a new output directory for repeated runs. All raw paired records
 include failures. Reusing the same reset seeds in a later regression
 does not add independent trials.
+
+## Recorded edge check
+
+At the revision adding [events-edge.json](events-edge.json), run these
+commands with the extracted normalized console and Stack recordings.
+
+```bash
+export PYTHONPATH=.
+python worklog/stack-rigid/edges.py "$STACK_DATA"
+python worklog/stack-rigid/recorded.py "$CONSOLE" "$STACK_DATA" --compare-events
+```
+
+Use `edges.py` without a dataset for the 63 synthetic cases. See
+[the camera notes](../2026-12-15-stack-edge.md) for coverage and limits.
