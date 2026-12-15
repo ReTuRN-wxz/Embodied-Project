@@ -1,5 +1,7 @@
 # SO-101 Track 1
 
+**[Sequential dual-arm Swap](worklog/2026-12-15-swap.md)** | Simulation results, MP4 replay commands and hardware assumptions
+
 **Word arithmetic in simulation** · [Timed trials](worklog/2026-12-14-arithmetic.csv) · [Run the sequential task](track1/arithmetic/README.md)
 
 **[Stack V2 现场速查 · 启动、双路录像、检查与标注](worklog/stack-v2/quickstart.md)** · [Recording tests](worklog/2026-12-14-stack-record.md)
