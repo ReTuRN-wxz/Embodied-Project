@@ -14,10 +14,10 @@ from scipy import ndimage
 from track1.arm_spec import COURSE_URDF, CUBE_HALF, JOINT_NAMES
 from track1.real_front import profile
 from track1.stack_demos import episodes, stages
-from geometry_audit import cross_validate
+from geometry_audit import cross_validate, final_red_estimator, stationary_center
 
 
-def images(root, recordings, view):
+def images(root, recordings, view, *, compare_events=False):
     """Decode shards once, matching frame timestamps from LeRobot metadata."""
     info = json.loads((root / "meta/info.json").read_text())
     key = "observation.images." + view
@@ -26,9 +26,13 @@ def images(root, recordings, view):
     for i, (row, _, events) in recordings.items():
         if view == "front":
             indices = {"start": 0}
+            if compare_events and events and row["length"] - events["release"] >= 7:
+                indices.update({f"last_{j}": row["length"]-j for j in (1, 4, 7)})
         elif events:
             c, u = events["close"], events["release"]
             indices = {"close": c+6, "carry": (c+u)//2, "seat": u-6}
+            if compare_events and c >= 4 and u+4 < row["length"]:
+                indices.update(before=c-4, after=u+4)
         else:
             continue
         shard = root / info["video_path"].format(video_key=key, chunk_index=row[prefix+"chunk_index"],
@@ -100,7 +104,15 @@ def audit(args):
     rejected = [[], []]
     errors = []
     anchors = {}
-    for i, _, rgb in images(args.data, recordings, "front"):
+    outside = {}
+    last = {}
+    estimate_final = final_red_estimator() if args.compare_events else None
+    for i, name, rgb in images(args.data, recordings, "front", compare_events=args.compare_events):
+        if name != "start":
+            estimate = estimate_final(rgb)
+            if estimate is not None:
+                last.setdefault(i, []).append(estimate)
+            continue
         _, q, events = recordings[i]
         for k, camera in enumerate(configs):
             os.environ["STACK_V2_CALIBRATION"] = str(camera)
@@ -132,11 +144,15 @@ def audit(args):
                 measured = normalized_to_degrees(pair, scale)[:, :5].astype(float)
                 centers = [[*p.pickup_xy, CUBE_HALF], [*p.goal_xy, 3*CUBE_HALF]]
                 anchors[i] = (measured, centers)
+                if args.compare_events and events["close"] >= 4 and events["release"]+4 < len(q):
+                    pair = q[[events["close"]-4, events["release"]+4]]
+                    outside[i] = (normalized_to_degrees(pair, scale)[:, :5].astype(float), centers)
     wrist = {}
-    for i, label, image in images(args.data, recordings, "wrist"):
+    for i, label, image in images(args.data, recordings, "wrist", compare_events=args.compare_events):
         wrist.setdefault(i, {})[label] = wrist_outline(image)
     good = np.array([[obs[name] for name in ("close", "carry", "seat")]
-                     for obs in wrist.values() if all(v is not None for v in obs.values())])
+                     for obs in wrist.values()
+                     if all(obs.get(name) is not None for name in ("close", "carry", "seat"))])
     report = dict(episodes=len(recordings), frames=len(states),
                   max_fractional_tick=worst, first_action_rejected=rejected,
                   wrist_event_windows=len(wrist), valid_wrist_triplets=len(good),
@@ -146,6 +162,20 @@ def audit(args):
                   nominal_grasp_median_delta_mm=np.median(errors, 0).round(3).tolist(),
                   nominal_grasp_median_distance_mm=round(float(np.median(np.linalg.norm(errors, axis=1))),3))
     report["geometry_proxy"] = cross_validate(adapter.policy.controller, anchors, wrist)
+    if args.compare_events:
+        visible = {i: dict(close=obs.get("before"), seat=obs.get("after"))
+                   for i, obs in wrist.items()}
+        controller = adapter.policy.controller
+        report["open_jaw_proxy"] = cross_validate(controller, outside, visible)
+        original, updated = {}, {}
+        for i, (measured, centers) in outside.items():
+            center = stationary_center(last.get(i, []))
+            if center is None:
+                continue
+            original[i] = (measured, centers)
+            updated[i] = (measured, [centers[0], [*center, 3*CUBE_HALF]])
+        report["stable_subset_original_goal"] = cross_validate(controller, original, visible)
+        report["stable_subset_final_red"] = cross_validate(controller, updated, visible)
     print(json.dumps(report, indent=2))
 
 
@@ -153,4 +183,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("console", type=Path, help="Path to the V2 robot_console directory")
     parser.add_argument("data", type=Path, help="Path to the LeRobot eai/stack directory")
+    parser.add_argument("--compare-events", action="store_true",
+                        help="Compare free and held frames and a final-image anchor (diagnostics only)")
     audit(parser.parse_args())

@@ -23,7 +23,8 @@ scale = np.r_[np.array([2558, 2318, 2227, 2380, 4095]) * (360/4095/200), 1.]
 adapter = PolicyFileAdapter(root/"stack_v2_policy.py")
 # Synthetic overhead view, intentionally NOT a physical camera calibration.
 k = [[570.,0,320],[0,570.,240],[0,0,1]]
-fixture = dict(front_K=k, wrist_K=k, front_from_base=[[1,0,0,-.22],[0,-1,0,0],[0,0,-1,.46]])
+fixture = dict(front_K=k, wrist_K=k, offline_only=True,
+               front_from_base=[[1,0,0,-.22],[0,-1,0,0],[0,0,-1,.46]])
 folder = root/"runs"/"v2-tests"
 folder.mkdir(exist_ok=True, parents=True)
 path = folder/"synthetic-only.json"

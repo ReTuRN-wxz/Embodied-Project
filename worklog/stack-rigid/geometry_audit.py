@@ -1,6 +1,54 @@
 """Estimate recording consistency from contact proxies. Never exports arm commands."""
+from types import SimpleNamespace
+
 import numpy as np
 from scipy.optimize import least_squares
+
+from track1.arm_spec import CUBE_HALF
+from track1.real_front import LowContrastLocator, profile, silhouette_pose
+from track1.stack_inspection import fit_observed_cube
+from track1.stack_tracking import silhouette_overlap
+from track1.stack_v2 import PrintedStackLocator, Rectifier
+
+
+def final_red_estimator():
+    """Project the visible red outline assuming it rests on a 30 mm support.
+
+    This assumed height makes the estimate unsuitable for classifying
+    successful stacks. Use it only to examine sensitivity to the label.
+    """
+    cfg = profile("stack")
+    k = np.asarray(cfg["rectified_K"])
+    t = np.asarray(cfg["front_from_base"])
+    t[:, 3] += t[:, 2] * (2 * CUBE_HALF)
+    rectify = Rectifier(np.asarray(cfg["front_K"]), cfg["front_dist"], k)
+    locator = PrintedStackLocator(k, t)
+    policy = SimpleNamespace(locator=locator)
+
+    def estimate(raw):
+        rgb = rectify(raw)
+        xy = locator.locate(rgb, "red", max_residual_px=10)
+        if xy is None:
+            return None
+        pose = fit_observed_cube(policy, [(rgb, k, t)], "red", xy, tabletop=True)
+        score = 0. if pose is None else silhouette_overlap(locator, rgb, "red", pose[:2], pose[2])
+        if score < .82:
+            line = silhouette_pose(locator, rgb, xy)
+            if line is None:
+                line = silhouette_pose(locator, rgb, xy, mask=LowContrastLocator)
+            if line is not None:
+                quality = silhouette_overlap(locator, rgb, "red", *line)
+                if quality > score:
+                    score, pose = quality, np.r_[line[0], line[1]]
+        return pose[:2] if score >= .80 else None
+
+    return estimate
+
+
+def stationary_center(samples):
+    if len(samples) < 2 or np.max(np.ptp(samples, axis=0)) > .002:
+        return None
+    return np.median(samples, axis=0)
 
 
 def _transforms(frames, tip, angles):
@@ -17,9 +65,9 @@ def _transforms(frames, tip, angles):
 def cross_validate(controller, anchors, wrist):
     """Compare held-out discrepancies with no fit, a geometry fit and wrist features.
 
-    For calibration labels assume the initially observed red cube is still
-    at pickup, and the carried red cube is over the initial green center at
-    seating. Neither assumption is a measurement of the true object pose.
+    The pickup anchor is the initial red center. The placement anchor is
+    either the initial green center plus one cube height or a final red
+    center fitted at that height. Both are proxies, without ground truth.
     """
     ids = np.array(sorted(i for i in anchors if i in wrist and all(
         wrist[i].get(stage) is not None for stage in ("close", "seat"))))

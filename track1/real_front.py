@@ -10,6 +10,12 @@ def profile(name):
     return json.loads(Path(__file__).with_name("front_profiles.json").read_text())[name]
 
 
+def offline_camera(path, cfg):
+    """Recognize the local test configurations, including older unmarked copies."""
+    fixtures = {"synthetic-only.json", "original-test-only.json", "tracked-test-only.json"}
+    return bool(cfg.get("offline_only")) or Path(path).name in fixtures
+
+
 def configure(camera, name):
     """Render the pinhole image expected after rectification, not raw lens pixels."""
     import sapien
@@ -179,6 +185,8 @@ if __name__ == "__main__":
     cfg = dict(profile(name),recorded_view=name)
     if args.base:
         original = json.loads(args.base.read_text())
+        if offline_camera(args.base, original):
+            parser.error("Offline test fixture. Supply measured wrist calibration.")
         for field in ("wrist_K","wrist_dist","wrist_from_tip","jaw_profile","left_jaw","right_jaw"):
             if field in original:
                 cfg[field] = original[field]

@@ -12,10 +12,37 @@ import sys
 
 from track1 import stack_record as rec
 from track1.arm_spec import COURSE_URDF
+from track1.real_front import offline_camera
 
 ROOT = Path(__file__).resolve().parent
 LAB = ROOT/"runs"/"stack-lab"
 SETTINGS = LAB/"local.json"
+
+
+def tracking_copy(source, output):
+    """Opt in without replacing a measured front camera with a recording prior."""
+    from track1.stack_v2 import intrinsics, extrinsics
+    cfg = json.loads(source.read_text())
+    if offline_camera(source, cfg):
+        raise SystemExit("Offline test fixture. Supply measured camera calibration.")
+    if cfg.get("recorded_view") not in (None, "stack"):
+        raise SystemExit("Expected a right-arm Stack calibration")
+    for key, validate in (("front_K", intrinsics), ("front_from_base", extrinsics),
+                          ("wrist_K", intrinsics), ("wrist_from_tip", extrinsics)):
+        if key not in cfg:
+            raise SystemExit(f"Missing measured {key}")
+        try:
+            validate(cfg[key])
+        except (TypeError, ValueError) as exc:
+            raise SystemExit(f"Invalid {key}. {exc}") from exc
+    cfg.update(rigid_tracking=True, cross_view=True)
+    payload = json.dumps(cfg, indent=2, allow_nan=False)
+    try:
+        with output.open("x") as stream:
+            stream.write(payload + "\n")
+    except FileExistsError:
+        raise SystemExit(f"Choose a new file. {output} already exists.") from None
+    print("Wrote", output, "with measured camera parameters unchanged. Verify geometry before use.")
 
 
 def preflight(cfg, video):
@@ -25,8 +52,10 @@ def preflight(cfg, video):
             raise SystemExit(f"Missing {scripts/name}. Specify the extracted robot_console directory.")
     if "set_normalized_scales" not in (scripts/"policy_adapter.py").read_text():
         raise SystemExit("Need Console V2")
-    if Path(cfg["camera"]).name == "synthetic-only.json":
-        raise SystemExit("Use measured calibration, not the offline test fixture")
+    camera_path = Path(cfg["camera"])
+    camera = json.loads(camera_path.read_text())
+    if offline_camera(camera_path, camera):
+        raise SystemExit("Offline test fixture. Supply measured camera calibration.")
     sys.path.insert(0, str(scripts))
     os.environ.update(STACK_V2_CALIBRATION=cfg["camera"], STACK_V2_URDF=cfg["urdf"])
     from policy_adapter import PolicyFileAdapter
@@ -35,6 +64,7 @@ def preflight(cfg, video):
     adapter.reset("stack", normalized=True)
     # Only validate loading here. Live scales come from the official console.
     adapter.set_normalized_scales({"right_arm":np.r_[np.full(5,2200*360/4095/200), 1.]})
+    print("Stack settings", {key: camera.get(key, False) for key in ("cross_view", "rigid_tracking")})
     if video:
         rec.av.codec.Codec("libx264","w")
     missing = [m for m in ("cv2", "tkinter", "PIL.ImageTk", "lerobot", "serial")
@@ -85,6 +115,9 @@ def label(folder, result, reason):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="cmd", required=True)
+    tracking = commands.add_parser("tracking", help="Create an opt-in copy of measured Stack calibration")
+    tracking.add_argument("source", type=Path)
+    tracking.add_argument("output", type=Path)
     setup = commands.add_parser("setup")
     setup.add_argument("console", type=Path)
     setup.add_argument("camera", type=Path)
@@ -98,6 +131,8 @@ def main():
     mark.add_argument("result", choices=["pass","fail","skip"])
     mark.add_argument("reason", nargs="?", default="")
     args = parser.parse_args()
+    if args.cmd == "tracking":
+        return tracking_copy(args.source, args.output)
     LAB.mkdir(parents=True,exist_ok=True)
     if args.cmd == "mark":
         return label(args.episode,args.result,args.reason)

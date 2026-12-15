@@ -81,7 +81,13 @@ class DummyPolicy:
         monitor = getattr(sys.modules.get("track1.stack_record"), "ACTIVE", None)
         episode = monitor.current if monitor else None
         if episode is None:
-            return self._predict(inputs)
+            # The lab launcher keeps Check separate from scored runs. Give
+            # the operator model coordinates to compare with the static arm.
+            checking = monitor is not None and self.plan is None
+            target = self._predict(inputs)
+            if checking:
+                self._show_start_geometry()
+            return target
         stamp, start = time.time(), time.perf_counter()
         target = None
         try:
@@ -92,6 +98,17 @@ class DummyPolicy:
                 episode.capture(self, inputs, target, stamp, (time.perf_counter()-start)*1000)
             except Exception as exc:
                 print("Stack diagnostic sample skipped:", exc, flush=True)
+
+    def _show_start_geometry(self):
+        p = self.controller
+        tip = p._tip_transform(self.joints[:5])[:3, 3] * 1000
+        print("Stack geometry, right base, mm. Predicted tip XYZ", np.round(tip, 1),
+              "red XY", np.round(np.asarray(p.pickup_xy) * 1000, 1),
+              "green XY", None if p.goal_xy is None else np.round(np.asarray(p.goal_xy) * 1000, 1),
+              flush=True)
+        if tip[2] < 0:
+            print("Check calibration before running. Predicted gripper frame is below the modeled table.",
+                  flush=True)
 
     def _predict(self, inputs):
         if self.scale is None:

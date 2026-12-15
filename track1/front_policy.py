@@ -5,7 +5,10 @@ from scipy.spatial.transform import Rotation
 
 from track1.front_cube import FrontCubeLocator
 from track1.stack_inspection import fit_observed_cube, inspect_stack
-from track1.stack_tracking import green_pose, reproject_center, retry_wrist, silhouette_overlap, wrist_center
+from track1.stack_tracking import (
+    green_pose, reproject_center, retry_wrist, seating_shift, silhouette_overlap,
+    transfer_target, wrist_center,
+)
 from track1.arm_spec import CUBE_HALF, HOME
 from track1.scripted_lift import ArmPlanner, Waypoint
 
@@ -342,7 +345,7 @@ class CameraStack(FrontPolicy):
         if green is None:
             return
         self.goal_xy = green.tolist()
-        carry, error = self._solve_held_position(tip, held, [*green, 0.115], joints[:5])
+        carry, error = transfer_target(self, tip, held, [*green, 0.115], joints[:5])
         if error > 0.025:
             return
         yield Waypoint("carry", np.r_[carry, 0.0], 55)
@@ -358,22 +361,22 @@ class CameraStack(FrontPolicy):
         placement_upper = self.upper.copy()
         # Leave enough flexion to withdraw without excluding near-base stacks.
         placement_upper[3] -= self.wrist_reserve_rad
-        lower, error = self._solve_held_position(
-            tip, held, release_position, joints[:5], upper=placement_upper,
+        lower, error = transfer_target(
+            self, tip, held, release_position, joints[:5], upper=placement_upper,
         )
         # At a wrist limit the local solver can leave a tilted or unreachable placement.
         # Try the same target from an unwound wrist before descending.
         if error > 0.006:
             neutral = joints[:5].copy()
             neutral[3:] = 0.0
-            lower, error = self._solve_held_position(
-                tip, held, release_position, neutral, upper=placement_upper,
+            lower, error = transfer_target(
+                self, tip, held, release_position, neutral, upper=placement_upper,
             )
         use_tracking = False
         if error > 0.0015:
             tracked = self._tracked_pose(prior, held)
-            candidate, residual = self._solve_held_position(
-                tip, tracked, release_position, joints[:5], upper=placement_upper,
+            candidate, residual = transfer_target(
+                self, tip, tracked, release_position, joints[:5], upper=placement_upper,
             )
             if residual < error:
                 held, lower, error = tracked, candidate, residual
@@ -459,6 +462,8 @@ class CameraStack(FrontPolicy):
             radial = np.clip(intercept + slope * (radius - .23), 0., .002)
             tangent = np.array([-green[1], green[0]])
             correction -= (radial * green + transverse * tangent) / radius
+            if self.rigid_tracking:
+                correction += seating_shift(aligned[:2, 2], green / radius, radial)
             reference[:2, 3] += correction
             angles, residual = self._vertical_target(reference, 0.008, angles)
             if residual > 0.001:

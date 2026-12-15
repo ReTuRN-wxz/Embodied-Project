@@ -118,3 +118,25 @@ previous development slip. The local video encoder uses PyAV with libx264
 and Pillow. On Linux pass --font and --latin paths to installed Chinese
 and bold Latin fonts when running compare.py. Generated videos are local,
 outside version control.
+
+## Transfer comparison and recorded event timing
+
+Use the revision adding [regression.csv](regression.csv) for the [transfer
+comparison](../2026-12-15-stack-transfer.md). Put raw results from each
+revision in its own directory. For confirm, stress and encoder, all three
+commands may write to the same new directory within one revision.
+
+```bash
+export PYTHONPATH=.
+bash worklog/stack-rigid/run_pairs.sh confirm runs/transfer
+bash worklog/stack-rigid/run_stress.sh stress runs/transfer
+bash worklog/stack-rigid/run_stress.sh encoder runs/transfer
+bash worklog/stack-rigid/run_stress.sh heldout runs/transfer
+python worklog/stack-rigid/regression.py --previous runs/compressed --runs runs/transfer \
+    --output runs/transfer/regression.csv
+python worklog/stack-rigid/recorded.py "$CONSOLE" "$STACK_DATA" --compare-events
+```
+
+The last command reads the course files locally. It never controls hardware.
+It generates the aggregate [event report](events.json). Use `regression.py`
+and `paired.py heldout` without paths to inspect the checked-in summaries.

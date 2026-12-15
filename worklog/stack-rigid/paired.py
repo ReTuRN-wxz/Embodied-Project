@@ -15,6 +15,7 @@ SUITES = {
     "confirm": (("confirmbefore", "confirmafter"), (21000, 22000, 23000), 300),
     "robust": (("confirmbefore", "robust"), (21000, 22000, 23000), 300),
     "encoder": (("original", "tracked"), (32000, 33000, 34000), 100),
+    "heldout": (("control", "follow"), (41000, 42000, 43000), 300),
 }
 RESULT = Path(__file__).resolve().parent
 
@@ -92,10 +93,12 @@ def collect(folder, suite):
                 for prefix, enabled in zip(folders, (False, True), strict=True)]
         assert runs[0]["front_calibration"] == runs[1]["front_calibration"]
         for run in runs:
-            if suite == "encoder":
+            if suite in ("encoder", "heldout"):
                 verify_wrist(run["front_calibration"], True, bias/2)
                 for row in run["attempts"]:
                     check_positions(row)
+            else:
+                verify_wrist(run["front_calibration"], False, 0)
             common = [run[k] for k in ("config", "urdf_sha256", "versions", "joint_order")]
             if reference is None:
                 reference = common

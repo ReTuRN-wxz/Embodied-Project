@@ -110,7 +110,8 @@ def wrist_center(locator, image, intrinsics, wrist_from_tip, prior):
 
     The table fixes the initial up vector. Unconstrained rotation from a
     clipped silhouette can tip the block during placement. If translation
-    alone fails, test just the pitch permitted by rolling between the jaws.
+    alone fails, first test pitch from rolling between the jaws. Allow
+    small cross-axis errors only for an independently well-resolved fit.
     Reject ambiguous measurements without changing the kinematic prediction.
     """
     edges = _edges(locator, image, "red")
@@ -124,16 +125,17 @@ def wrist_center(locator, image, intrinsics, wrist_from_tip, prior):
     def residual(delta):
         # Translation parameters are in mm. Optional pitch is in radians.
         xyz = points
-        if len(delta) == 4:
-            pitch = Rotation.from_euler("y", delta[3]).as_matrix()
-            xyz = relative @ pitch.T + prior[:3, 3]
+        if len(delta) > 3:
+            correction = (Rotation.from_euler("y", delta[3]) if len(delta) == 4
+                          else Rotation.from_rotvec(delta[3:])).as_matrix()
+            xyz = relative @ correction.T + prior[:3, 3]
         uv = locator._project(xyz + delta[:3] / 1000, intrinsics, wrist_from_tip)
         planes = ConvexHull(uv).equations
         # Pixel centers lie just inside the silhouette. Only measured edges
         # vote, so the image border cannot become a fictitious cube edge.
         distance = (edges @ planes[:, :2].T + planes[:, 2]).max(axis=1) + .45
-        if len(delta) == 4:
-            return np.r_[distance, delta[:3] * 2, delta[3] * 25]
+        if len(delta) > 3:
+            return np.r_[distance, delta[:3] * 2, delta[3:] * 25]
         return np.r_[distance, delta * 2]
 
     fit = least_squares(residual, np.zeros(3), bounds=(-5., 5.), loss="soft_l1",
@@ -152,9 +154,72 @@ def wrist_center(locator, image, intrinsics, wrist_from_tip, prior):
     fit = least_squares(residual, np.zeros(4), bounds=(-bounds, bounds), loss="soft_l1",
                         f_scale=1.5, max_nfev=35)
     if (not fit.success or not .04 < abs(fit.x[3]) < .30
-            or np.linalg.norm(fit.x[:3]) > 4.75
-            or np.percentile(abs(fit.fun[:-4]), 90) > 2.):
+            or np.linalg.norm(fit.x[:3]) > 4.75):
         return None
-    measured[:3, :3] = Rotation.from_euler("y", fit.x[3]).as_matrix() @ prior[:3, :3]
+    quality = np.percentile(abs(fit.fun[:-4]), 90)
+    adjustment = np.array([0., fit.x[3], 0.])
+    if quality > 2.:
+        # Tiny cross-axis offsets can displace long projected edges by a few
+        # pixels. Test this only when the pitch candidate already nearly fits.
+        if quality > 4.:
+            return None
+        bounds = np.array([5., 5., 5., .035, .32, .035])
+        start = np.r_[fit.x[:3], adjustment]
+        refined = least_squares(residual, start, bounds=(-bounds, bounds),
+                                loss="soft_l1", f_scale=1.5, max_nfev=25)
+        shift = refined.x[:3]
+        adjustment = refined.x[3:]
+        if (not refined.success or abs(adjustment[1] - fit.x[3]) > .015
+                or not .04 < abs(adjustment[1]) < .30
+                or np.max(abs(adjustment[[0, 2]])) > .03
+                or np.linalg.norm(shift) > 4.75 or np.linalg.norm(shift - fit.x[:3]) > .8
+                or np.percentile(abs(refined.fun[:-6]), 90) > 1.):
+            return None
+        fit = refined
+    measured[:3, :3] = Rotation.from_rotvec(adjustment).as_matrix() @ prior[:3, :3]
     measured[:3, 3] += fit.x[:3] / 1000
     return measured
+
+
+def transfer_target(policy, gripper, cube, target, joint_seed, upper=None):
+    """Try a shorter roll if the nominal arm path spins a held cube over 90°."""
+    angles, error = policy._solve_held_position(gripper, cube, target, joint_seed, upper=upper)
+    if not policy.rigid_tracking or abs(angles[4] - joint_seed[4]) <= np.pi / 2:
+        return angles, error
+
+    # Keep the same gripper-relative center, up vector and joint limits.
+    # On the high transfer only, lower the intermediate goal to reduce
+    # flexion. The center is still 60 mm above the support's top surface.
+    rotation = gripper[:3, :3]
+    center = rotation.T @ (cube[:3, 3] - gripper[:3, 3])
+    up = rotation.T @ cube[:3, 2]
+    carrying = upper is None
+    goal = np.array(target, dtype=float)
+    if carrying:
+        goal[2] = .090
+
+    def residual(q):
+        tip = policy._tip_transform(q)
+        return np.r_[tip[:3, 3] + tip[:3, :3] @ center - goal,
+                     .065 * (tip[:3, :3] @ up - [0, 0, 1]), .010 * (q[4] - joint_seed[4])]
+
+    alternative, distance = policy._fit(residual, joint_seed, upper)
+    if abs(alternative[4] - joint_seed[4]) < np.pi / 2 and distance < (.022 if carrying else .006):
+        return alternative, distance
+    return angles, error
+
+
+def seating_shift(up, radial, drift):
+    """Extra XY shift as a tilted cube settles, bounded to 2 mm.
+
+    The existing release calibration includes the usual inward tilt. Only
+    compensate its excess, using the half side as the lever arm. If the
+    tilt reverses, blend out the inward model over the first degree.
+    """
+    outward = float(up @ radial)
+    if outward > 0:
+        scale = min(1., outward / np.sin(np.deg2rad(1.)))
+        return min(.002, CUBE_HALF * outward + drift * scale) * radial
+    magnitude = np.linalg.norm(up)
+    excess = max(0., magnitude - np.sin(np.deg2rad(6.)))
+    return up * (min(.002, CUBE_HALF * excess) / max(magnitude, 1e-6))

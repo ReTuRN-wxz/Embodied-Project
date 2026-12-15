@@ -15,6 +15,10 @@ PHASES = {
     "lift": "垂直抬起", "carry": "搬运红块", "align_above": "对准绿块",
     "seat": "缓慢下放", "settle": "确认支撑", "release": "松开夹爪",
     "lift_clear": "抬起夹爪", "retreat": "撤离",
+    "reseat_approach": "准备重抓", "reseat_descend": "对准重抓位置",
+    "reseat_close": "重抓红块", "reseat_lift": "再次抬起",
+    "reseat_align": "再次对齐", "reseat_lower": "再次下放",
+    "reseat_open": "松开夹爪", "reseat_clear": "向上撤离", "reseat_retreat": "撤离",
 }
 BG, FG, MUTED, PANEL = "#0f1821", "#f4f6f9", "#acbccd", "#1d2a38"
 ORANGE, MINT = "#ffac78", "#66e3c6"
@@ -61,14 +65,14 @@ def render(args):
             label(222, 56, "红块叠绿块    /    同场景仿真对比", 31)
             label(1554, 35, f"SAPIEN    /    SEED {args.seed}    /    1x", 23, FG, True, True)
             change = f"前相机标定偏差  ({args.bias:+g}, {-args.bias:+g}) mm" if args.bias else "标准前相机标定"
-            label(1554, 72, change, 23, MUTED, True)
+            label(1554, 72, args.condition or change, 23, MUTED, True)
             for index, (_, result, directory, frames) in enumerate(pairs):
                 x, accent = [(40, ORANGE), (815, MINT)][index]
                 sample = frames[min(tick//2, len(frames)-1)]
                 done = tick >= result["steps"]
                 draw.rounded_rectangle((x, 105, x+745, 868), 20, fill=PANEL)
                 draw.rounded_rectangle((x+20, 129, x+27, 161), 3, fill=accent)
-                label(x+43, 143, ["原策略", "优化后"][index], 30, accent)
+                label(x+43, 143, [args.left_label, args.right_label][index], 30, accent)
                 state = PHASES.get(sample["phase"], "重新对齐")
                 if done:
                     state = ("成功" if result["success"] else "失败") + "   /   末帧保持"
@@ -110,6 +114,9 @@ if __name__ == "__main__":
     parser.add_argument("seed", type=int)
     parser.add_argument("output", type=Path)
     parser.add_argument("--bias", type=float, default=0)
+    parser.add_argument("--left-label", default="原策略")
+    parser.add_argument("--right-label", default="优化后")
+    parser.add_argument("--condition", help="Optional short text describing the replay conditions")
     parser.add_argument("--font", default="/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
     parser.add_argument("--latin", default="/System/Library/Fonts/Supplemental/Arial Bold.ttf")
     render(parser.parse_args())

@@ -11,7 +11,8 @@ from track1.arm_spec import CUBE_HALF
 from track1.front_cube import FrontCubeLocator
 from track1.front_policy import CameraStack
 from track1.stack_tracking import (
-    green_pose, reproject_center, retry_wrist, silhouette_overlap, wrist_center,
+    green_pose, reproject_center, retry_wrist, seating_shift, silhouette_overlap,
+    transfer_target, wrist_center,
 )
 
 
@@ -119,7 +120,6 @@ def tracking():
     assert np.linalg.norm((held - tip @ pose)[:3, 3]) < .00025
 
     # Rolling between the two jaws changes both the outline and its center.
-    # The single-axis fallback must recover that motion without fitting yaw.
     for angle in [.18, -.16]:
         slipped = pose.copy()
         slipped[:3, :3] = Rotation.from_euler("y", angle).as_matrix() @ pose[:3, :3]
@@ -131,9 +131,61 @@ def tracking():
         assert delta.magnitude() < .01
         assert np.linalg.norm(estimate[:3, 3] - slipped[:3, 3]) < .00025
 
+    # A large apparent rotation around the other axes is not a pitch slip.
+    wrong = pose.copy()
+    wrong[:3, :3] = Rotation.from_rotvec([.09, .18, .05]).as_matrix() @ pose[:3, :3]
+    assert wrist_center(loc, frame(loc, wrong, [210, 25, 25]), k, ex, pose) is None
+
+
+def transfer():
+    # The second solve is permitted only when the first one flips the wrist.
+    seed = np.zeros(5)
+    flip = np.r_[np.zeros(4), np.pi*.8]
+    limit = np.ones(5)
+    attempts = []
+
+    def fit(residual, q, upper):
+        np.testing.assert_array_equal(q, seed)
+        vector = residual(q)
+        np.testing.assert_allclose(vector[:3], [-.23, .03, -.090 if upper is None else -.048])
+        np.testing.assert_array_equal(vector[3:], np.zeros(4))
+        attempts.append(upper)
+        return np.zeros(5), fit.distance
+
+    policy = SimpleNamespace(_tip_transform=lambda q: np.eye(4), _fit=fit,
+                             _solve_held_position=lambda *a, **k: (flip, .001),
+                             rigid_tracking=False)
+
+    def solve(upper):
+        target = [.23, -.03, .115 if upper is None else .048]
+        result = transfer_target(policy, np.eye(4), np.eye(4), target, seed, upper)
+        assert target[2] == (.115 if upper is None else .048)
+        return result[0][4]
+
+    assert solve(None) == flip[4] and not attempts
+    policy.rigid_tracking = True
+    fit.distance = .002
+    assert solve(None) == 0 and attempts[-1] is None
+    assert solve(limit) == 0 and attempts[-1] is limit
+    fit.distance = .007
+    assert solve(limit) == flip[4]
+    fit.distance = .023
+    assert solve(None) == flip[4]
+    flip[4] = np.pi / 2
+    assert solve(None) == flip[4] and len(attempts) == 4
+
+    radial = np.array([1., 0.])
+    np.testing.assert_array_equal(seating_shift(np.zeros(2), radial, .001), [0., 0.])
+    np.testing.assert_array_equal(seating_shift(np.array([-.08, 0]), radial, .001), [0., 0.])
+    for outward in (.001, .02, .12, .5):
+        shift = seating_shift(np.array([outward, 0]), radial, .001)
+        assert shift[1] == 0 and 0 < shift[0] <= .002
+    np.testing.assert_allclose(seating_shift(np.array([-.5, 0]), radial, .001), [-.002, 0.])
+
 
 if __name__ == "__main__":
     support()
     pickup()
     tracking()
-    print("Passed support, compression, reprojection, pickup yaw, clipped wrist and bounded slip checks.")
+    transfer()
+    print("Passed support, compression, reprojection, pickup yaw, clipped wrist, slip, transfer and seating checks.")
