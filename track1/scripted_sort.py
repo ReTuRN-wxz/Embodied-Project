@@ -2,9 +2,8 @@
 
 import numpy as np
 
-from track1.lift import CUBE_HALF, HOME
+from track1.arm_spec import CUBE_HALF, HOME
 from track1.scripted_lift import ScriptedLift, Waypoint
-from track1.sort import SORT_TARGETS
 
 
 class ScriptedSort(ScriptedLift):
@@ -76,6 +75,7 @@ class ScriptedSort(ScriptedLift):
         yield Waypoint("retreat", np.r_[carry, 0.65], 45)
 
     def phases(self, env):
+        from track1.sort import SORT_TARGETS
         for color in ("red", "green"):
             side = SORT_TARGETS[color]
             for waypoint in self._arm_phases(env, color, side):
@@ -86,7 +86,7 @@ class ScriptedSort(ScriptedLift):
             yield self._move(Waypoint("park", HOME, 55), side, env)
 
 
-def plan_sort_pickup(planner, local_xy, *, yaw=0.):
+def plan_sort_pickup(planner, local_xy, *, yaw=0., height=.024, tilt_deg=None):
     distance = np.linalg.norm(local_xy)
     # Grip opposite faces of the axis-aligned cube instead of opposing corners.
     axis = np.zeros(3)
@@ -107,10 +107,12 @@ def plan_sort_pickup(planner, local_xy, *, yaw=0.):
         tilt -= 12
     else:
         offset = 0.021
+    if tilt_deg is not None:
+        tilt = tilt_deg
     x, y = local_xy - offset * axis[:2]
     for angle in (tilt, tilt + 14, tilt - 10):
         approach, approach_error = planner._solve([x, y, 0.081], HOME[:5], angle, axis)
-        grasp, grasp_error = planner._solve([x, y, 0.024], approach, angle, axis)
+        grasp, grasp_error = planner._solve([x, y, height], approach, angle, axis)
         if approach_error <= 0.014 and grasp_error <= 0.009:
             return (
                 Waypoint("approach", np.r_[approach, 0.60], 55),

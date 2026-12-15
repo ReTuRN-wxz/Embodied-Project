@@ -17,7 +17,7 @@ def run_attempt(env, policy, seed, record=None):
     initial = {c: s["position_m"][:2].tolist() for c, s in info["cubes"].items()}
     last = env.home_action.copy()
     status = None
-    for wp in policy.phases(lambda: read_cameras(env, "front")):
+    for wp in policy.phases(lambda: read_cameras(env, *getattr(policy, "views", ("front",)))):
         side, _ = wp.phase.split("_", 1)
         other = policy.slices["left" if side == "right" else "right"]
         if not np.array_equal(last[other], wp.target[other]):

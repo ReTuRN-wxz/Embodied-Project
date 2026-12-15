@@ -4,13 +4,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from track1.arm_spec import HOME
+from track1.arm_spec import SWAP_PARK as PARK
 from track1.sort import SortConfig, SortEnv
-
-
-# Turn away from the shared corridor before the next arm enters.
-PARK = np.tile(HOME, 2)
-PARK[0], PARK[6] = -0.50, 0.50
 
 
 @dataclass(frozen=True)

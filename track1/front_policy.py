@@ -469,11 +469,11 @@ class CameraSort(FrontPolicy):
         self.centers = centers
         self.slices = {"left": slice(0, 6), "right": slice(6, 12)}
 
-    def _phases(self, observe, color, side, xy, *, yaw=0.):
+    def _phases(self, observe, color, side, xy, *, yaw=0., height=.024, tilt_deg=None):
         origin = self.origins[side]
         arm_slice = self.slices[side]
         from track1.scripted_sort import plan_sort_pickup
-        pickup = plan_sort_pickup(self, xy - origin[:2], yaw=yaw)
+        pickup = plan_sort_pickup(self, xy - origin[:2], yaw=yaw, height=height, tilt_deg=tilt_deg)
         if not pickup:
             return
         yield from pickup
