@@ -1,5 +1,7 @@
 # SO-101 Track 1
 
+**Word arithmetic in simulation** · [Timed trials](worklog/2026-12-14-arithmetic.csv) · [Run the sequential task](track1/arithmetic/README.md)
+
 **[Stack V2 现场速查 · 启动、双路录像、检查与标注](worklog/stack-v2/quickstart.md)** · [Recording tests](worklog/2026-12-14-stack-record.md)
 
 [December 14 Stack V2 normalized policy](stack_v2_policy.py) · [Console setup](worklog/stack-v2/index.html) · [Offline tests](worklog/2026-12-14-stack-v2.md)
@@ -45,7 +47,9 @@ Use `--cube-xy 0.232 0` for the fixed centre start. Development seeds were 0–4
 
 Stack reuses the right-arm scene and joint interface. Both 3 cm cubes start flat and axis-aligned in the right region. The reset samples both centres uniformly from the inset region, conditional on their separation being at least 6.5 cm. Pass paired `--red-xy` and `--green-xy` values in metres to set both positions. Omit `--render-seeds` for CPU-only evaluation.
 
-The scripted collector grasps the red cube, estimates its offset relative to the gripper from simulator poses, and solves a new placement pose above the green cube. It lowers the red cube, opens the jaws and retreats. The evaluator requires red-on-green contact, green-on-table contact and no gripper contact during a stable 0.5-second window. The horizontal centre error must be at most 4 mm, vertical separation must be within 2 mm of 30 mm, and each cube must be within 8° of upright. The speed limits are 15 mm/s and 0.20 rad/s. The environment cap is 420 control steps. Each trial reports both initial and final cube positions, centre and height errors, and outcome.
+The scripted collector grasps the red cube, estimates its offset relative to the gripper from simulator poses, and solves a new placement pose above the green cube. It lowers the red cube, opens the jaws and retreats. The evaluator requires red-on-green contact, green-on-table contact and no gripper contact during a stable 0.5-second window. The horizontal centre error must be at most 4 mm, vertical separation must be within 2 mm of 30 mm, and each cube must be within 8° of upright. The speed limits are 15 mm/s and 0.20 rad/s. Each trial reports both initial and final cube positions, centre and height errors, and outcome.
+
+Stack now defaults to a 0.64 N·m gripper torque limit and 700 control steps. The midterm used 0.16 N·m and 420 steps. `track1.evaluate_stack` stops when the stable window first passes. The [geometry benchmark](worklog/stack-calibration/README.md) continues through the remaining commands and scores the final state. See the [December 14 comparison](worklog/2026-12-14-stack-audit.csv) for matched runs across three controller revisions.
 
 By default, Stack uses simulator cube poses. Add `--front-rgb` to evaluate the camera controller with front and wrist RGB and joint readings.
 
