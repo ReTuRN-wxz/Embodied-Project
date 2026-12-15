@@ -172,3 +172,57 @@ python worklog/stack-rigid/recorded.py "$CONSOLE" "$STACK_DATA" --compare-events
 
 Use `edges.py` without a dataset for the 63 synthetic cases. See
 [the camera notes](../2026-12-15-stack-edge.md) for coverage and limits.
+
+## Withdrawal, randomized calibration and sensor replay
+
+See [the stability log](../2026-12-15-stack-stability.md) for the scope
+of each result. Inspect stored summaries without rendering with these commands.
+
+```bash
+export PYTHONPATH=.
+python worklog/stack-rigid/regression.py --contact
+python worklog/stack-rigid/stability.py retreat
+python worklog/stack-rigid/stability.py jitter
+```
+
+On the SAPIEN host use a fresh output directory for each experiment.
+For contact.csv run confirm, stress, encoder and heldout as above at the
+transfer and contact revisions, then compare both sets of raw results.
+
+```bash
+export PYTHONPATH=.
+python worklog/stack-rigid/regression.py --contact --previous runs/transfer --runs runs/contact \
+    --output runs/contact/comparison.csv
+bash worklog/stack-rigid/run_retreat.sh retreat runs/continued
+bash worklog/stack-rigid/run_retreat.sh jitter runs/jitter
+bash worklog/stack-rigid/run_tapes.sh runs/diagnostics
+python worklog/stack-rigid/replay.py runs/diagnostics/fullrate
+python worklog/stack-rigid/v2_replay.py "$CONSOLE" runs/diagnostics/fullrate
+```
+
+The tapes contain paired PNGs at measurement calls, joint readings at
+every tick, the camera parameters and ordered waypoint targets. The last
+two replay commands also work on a second machine without SAPIEN.
+The normalized replay assumes an approximate jaw mapping and retains
+the recorded input trajectory even if its commands differ. It never
+connects to hardware. Use the directory containing the V2 scripts folder
+as CONSOLE.
+
+To reproduce the full-withdrawal comparisons locally, use the same
+font options as for the earlier videos if needed.
+
+```bash
+export PYTHONPATH=.
+for spec in "52165 2" "51065 0"; do
+    set -- $spec
+    for name in reference final; do
+        flag=--no-rigid-tracking
+        if [ "$name" = final ]; then flag=--rigid-tracking; fi
+        STACK_BIAS_MM=$2 STACK_MOUNT_MM=$(( $2 / 2 )) python worklog/stack-rigid/retreat_frames.py \
+            --front-profile stack --front-rgb --cross-view --rescan-home "$flag" \
+            --seeds "$1" --render-seeds "$1" --out "runs/${name}proof$1"
+    done
+    python worklog/stack-rigid/compare.py "runs/referenceproof$1" "runs/finalproof$1" "$1" \
+        "runs/full-$1.mp4" --bias "$2" --condition "旋转方块   /   JPEG 70   /   关节量化   /   完整撤爪"
+done
+```

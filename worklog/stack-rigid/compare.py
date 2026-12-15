@@ -14,6 +14,7 @@ PHASES = {
     "descend": "对准抓取点", "pickup_clear": "退回重新定位", "close": "闭合夹爪",
     "lift": "垂直抬起", "carry": "搬运红块", "align_above": "对准绿块",
     "seat": "缓慢下放", "settle": "确认支撑", "release": "松开夹爪",
+    "hold": "撤离后静置",
     "lift_clear": "抬起夹爪", "retreat": "撤离",
     "reseat_approach": "准备重抓", "reseat_descend": "对准重抓位置",
     "reseat_close": "重抓红块", "reseat_lift": "再次抬起",
