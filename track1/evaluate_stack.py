@@ -77,15 +77,20 @@ def main():
     parser.add_argument("--seeds", nargs="+", type=int, required=True)
     parser.add_argument("--render-seeds", nargs="+", type=int, default=[])
     parser.add_argument("--front-rgb", action="store_true", help="Use front and wrist RGB and joint readings")
-    parser.add_argument("--cross-view", action="store_true",
+    parser.add_argument("--placement-feedback", action="store_true",
+                        help="Recheck relative alignment above the target and before opening")
+    correction = parser.add_mutually_exclusive_group()
+    correction.add_argument("--cross-view", action="store_true",
                         help="Estimate a per-episode front principal point correction from the wrist")
+    correction.add_argument("--visual-feedback", action="store_true",
+                            help="Replan and verify the pickup using successive wrist RGB observations")
     parser.add_argument("--red-xy", nargs=2, type=float, metavar=("X", "Y"))
     parser.add_argument("--green-xy", nargs=2, type=float, metavar=("X", "Y"))
     parser.add_argument("--urdf", type=Path, default=COURSE_URDF)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    if args.cross_view and not args.front_rgb:
-        parser.error("--cross-view requires --front-rgb")
+    if (args.cross_view or args.visual_feedback or args.placement_feedback) and not args.front_rgb:
+        parser.error("Camera correction requires --front-rgb")
     if len(set(args.seeds)) != len(args.seeds) or any(seed < 0 for seed in args.seeds):
         parser.error("Evaluation seeds must be unique nonnegative integers")
     if not set(args.render_seeds).issubset(args.seeds):
@@ -103,6 +108,8 @@ def main():
         wrist = env.cameras["wrist"].get_intrinsic_matrix()
         controller = CameraStack(env.urdf, env.action_space.low, env.action_space.high, intrinsics, extrinsics, wrist)
         controller.cross_view_calibration = args.cross_view
+        controller.visual_feedback = args.visual_feedback
+        controller.placement_feedback = args.placement_feedback
         calibration = {"intrinsics": intrinsics.tolist(), "world_to_camera": extrinsics.tolist(),
                        "wrist_intrinsics": wrist.tolist(), "wrist_from_gripper": controller.wrist_from_tip.tolist()}
     else:
@@ -115,6 +122,10 @@ def main():
         result = run_attempt(env, controller, seed, options, media, front_rgb=args.front_rgb)
         if args.cross_view:
             result["front_shift_px"] = controller.front_shift_px.tolist()
+        if args.visual_feedback:
+            result["feedback"] = controller.feedback_log
+        if args.placement_feedback:
+            result["placement"] = controller.placement_log
         attempts.append(result)
         print(f"seed {seed}: {result['outcome']} ({result['center_error_m'] * 1000:.2f} mm final error)", flush=True)
     successes = sum(attempt["success"] for attempt in attempts)
@@ -123,6 +134,8 @@ def main():
         "policy": "front and wrist RGB with proprioception" if args.front_rgb else "scripted collector with simulator poses",
         "front_calibration": calibration,
         "cross_view": args.cross_view,
+        "visual_feedback": args.visual_feedback,
+        "placement_feedback": args.placement_feedback,
         "config": asdict(env.config),
         "joint_order": JOINT_NAMES,
         "urdf_sha256": hashlib.sha256(env.urdf.read_bytes()).hexdigest(),

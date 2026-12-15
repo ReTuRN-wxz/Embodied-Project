@@ -53,6 +53,8 @@ Stack now defaults to a 0.64 N·m gripper torque limit and 700 control steps. Th
 
 By default, Stack uses simulator cube poses. Add `--front-rgb` to evaluate the camera controller with front and wrist RGB and joint readings.
 
+Optional pickup and pre-release feedback, paired disturbance examples and hardware limitations are documented in [Stack visual feedback](worklog/stack-feedback/README.md).
+
 ## Run Sort
 
 ```powershell
