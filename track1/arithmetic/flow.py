@@ -113,18 +113,18 @@ class Flow(Recheck,Border):
             if quality>.25:
                 yield quality,xy,d,left
 
-    def alternate_grasp(self,missing):
+    def alternate_grasp(self,missing,final=False):
         # A failed axis prediction or a stale attempt mask can suppress all
         # grasp options. Reconsider only unresolved faces, once per location.
         trials = []
         for i,(face,track) in enumerate(self.previous):
             key = self.visible_letter(i)
-            if track.inspected or (key and key not in missing):
+            if (track.inspected and not final) or (key and key not in missing):
                 continue
             if any(np.linalg.norm(face.xy-prev)<.024 for prev in self.recovered):
                 continue
             node = self.tracker.current[i]
-            if not (key or track.attempts or node.failures):
+            if not final and not (key or track.attempts or node.failures):
                 continue
             for left in (False,True):
                 reach = np.linalg.norm(for_arm(face.xy,left))
@@ -139,7 +139,7 @@ class Flow(Recheck,Border):
                     # directions and holders first, retaining clearance tests.
                     repeat = (left,turn) in track.attempts
                     known_axis = bool(track.hints) and track.axis!=turn%2
-                    if known_axis:
+                    if known_axis and not final:
                         continue
                     penalty = 1+2*repeat+sum(np.cos(yaw-a)>.9 for a in node.failures)
                     gain = (4. if key else 1.)/penalty
@@ -196,6 +196,30 @@ class Flow(Recheck,Border):
         self.event("decision",missing=sorted(missing),chosen=p.log(),
                    alternatives={},faces=len(self.faces),targets=[])
         return p,way
+
+
+class Swift(Flow):
+    """Simulation-only timing experiment using Tempo holds on Flow's paths.
+
+    Leave decision costs, camera evidence, arm rate limits, clearance tests,
+    search budget and the scorer unchanged. Short holds can affect contacts.
+    """
+    move_margin = 5
+    min_hold = 13
+    travel_margin = 1.025
+    travel_hold = 6
+
+
+class Rescue(Swift):
+    """Revisit a potentially misassociated track only after Flow gives up."""
+
+    def recovery(self,missing,views_left):
+        action = super().recovery(missing,views_left)
+        if action is not None or len(self.recovered)>=9:
+            return action
+        # Allow stale inspection/axis hints to be challenged. Keep the
+        # location blacklist, clearance, reach, IK and visible-letter filter.
+        return self.alternate_grasp(missing,final=True)
 
 
 class Parked(Flow):

@@ -6,7 +6,7 @@ import numpy as np
 from .bench import LEFT_PARK
 from track1.spell import PARK
 from .compact import Compact, clear_transit, ready_pose
-from .flow import Flow, Parked, corridor
+from .flow import Flow, Parked, Rescue, Swift, corridor
 from .recheck import Recheck, offset_view
 from .session import SEARCH
 
@@ -101,6 +101,20 @@ def test_recovery():
         assert choice.action=="inspect" and choice.turn!=0
         assert c.alternate_grasp({"G"}) is None
     assert SEARCH["flow"] is Flow
+    assert SEARCH["swift"] is Swift and SEARCH["rescue"] is Rescue
+    rescue = Rescue.__new__(Rescue)
+    rescue.__dict__.update(vars(c))
+    rescue.recovered = [start+.08*d]*3
+    track.inspected = True
+    with patch("track1.arithmetic.flow.clearance",return_value=2.):
+        assert rescue.recovery({"G"},False) is None
+    with patch("track1.arithmetic.flow.clearance",return_value=.12):
+        assert rescue.recovery({"H"},False) is None
+        assert rescue.alternate_grasp({"G"}) is None
+        assert rescue.recovery({"G"},False)[0].action=="inspect"
+        assert rescue.recovery({"G"},False) is None
+        rescue.recovered = [start+.08*d]*9
+        assert rescue.recovery({"G"},False) is None
 
 
 if __name__=="__main__":
