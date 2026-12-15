@@ -82,8 +82,10 @@ class ConsoleStack(CameraStack):
         lo, hi = np.deg2rad(limits[:5]).T
         self.lower = np.maximum.reduce([np.array(bounds)[:, 0], lo, -bound])
         self.upper = np.minimum.reduce([np.array(bounds)[:, 1], hi, bound])
-        self.locator = ConsoleLocator(intrinsics(calibration["front_K"]),
-                                        extrinsics(calibration["front_from_base"]))
+        from track1.real_front import TableLocator
+        locator = TableLocator if calibration.get("recorded_view") in ("sort","sort_late") else ConsoleLocator
+        self.locator = locator(intrinsics(calibration.get("rectified_K", calibration["front_K"])),
+                               extrinsics(calibration["front_from_base"]))
         if self.locator.camera_origin[2] <= 0:
             raise ValueError("Front camera must be above table in right base coordinates")
         self.wrist_intrinsics = intrinsics(calibration["wrist_K"])
@@ -95,10 +97,26 @@ class ConsoleStack(CameraStack):
             self.wrist_from_tip = cv @ np.linalg.solve(camera, self.tip_frame)[:3]
         self.held_ticks = 0
         self.rectify = {
-            "front": Rectifier(self.locator.intrinsics, calibration.get("front_dist")),
+            "front": Rectifier(intrinsics(calibration["front_K"]), calibration.get("front_dist"),
+                               calibration.get("rectified_K")),
             "wrist": Rectifier(self.wrist_intrinsics, calibration.get("wrist_dist")),
         }
         self.cross_view_calibration = calibration.get("cross_view") is True
+        self.recorded_stack = calibration.get("recorded_view") == "stack"
+
+    def _initial_pose(self, image, red, locator=None):
+        if not self.recorded_stack:
+            return super()._initial_pose(image, red, locator)
+        # Printed side letters split the red mask. Only change the initial
+        # front silhouette, never the wrist or the guarded descent checks.
+        from track1.real_front import TableLocator, LetterLocator
+        for cls in (LetterLocator, TableLocator):
+            candidate = cls(self.locator.intrinsics, self.locator.world_to_camera)
+            center, yaw = super()._initial_pose(image, red, candidate)
+            if (center is not None and np.linalg.norm(center-red)<.009
+                    and .15<=center[0]<=.314 and abs(center[1])<=.083):
+                return center, yaw
+        return None, 0.
 
     def _tip_transform(self, angles):
         pose = np.eye(4)
@@ -119,13 +137,15 @@ class ConsoleStack(CameraStack):
 
 class Rectifier:
     """Cache inverse maps for the five OpenCV distortion coefficients."""
-    def __init__(self, k, coefficients):
+    def __init__(self, k, coefficients, output_k=None):
         self.coords = None
         if coefficients is None:
-            return
+            if output_k is None:
+                return
+            coefficients = np.zeros(5)
         k1, k2, p1, p2, k3 = matrix(coefficients, (5,))
         v, u = np.indices((480, 640))
-        x, y, _ = np.linalg.inv(k) @ np.stack([u, v, np.ones_like(u)]).reshape(3, -1)
+        x, y, _ = np.linalg.inv(k if output_k is None else intrinsics(output_k)) @ np.stack([u, v, np.ones_like(u)]).reshape(3, -1)
         r2 = x*x + y*y
         radial = 1 + r2*(k1 + r2*(k2 + r2*k3))
         a = x*radial + 2*p1*x*y + p2*(r2+2*x*x)

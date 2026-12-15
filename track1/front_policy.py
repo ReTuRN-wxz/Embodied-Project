@@ -222,6 +222,20 @@ class CameraStack(FrontPolicy):
         finally:
             self.locator = initial_locator
 
+    def _initial_pose(self, image, red, locator=None):
+        from types import SimpleNamespace
+        locator = self.locator if locator is None else locator
+        view = (image, locator.intrinsics, locator.world_to_camera)
+        fit = fit_observed_cube(SimpleNamespace(locator=locator), [view], "red", red, tabletop=True)
+        # Ignore sub-two-degree changes from pixel quantization.
+        yaw = float(fit[2]) if fit is not None and abs(fit[2]) > .035 else 0.
+        red = locator.tabletop_red_center(*view, red, yaw)
+        if red is None and fit is not None:
+            # Keep the robust pose seed through a partial occlusion. Recheck
+            # the center from both cameras at each guarded descent step.
+            red = fit[:2]
+        return red, yaw
+
     def _stack_phases(self, observe):
         self.pickup_xy = self.goal_xy = self.inspection = None
         self.last_alignment = None
@@ -232,15 +246,7 @@ class CameraStack(FrontPolicy):
         green = self.locator.locate(image, "green", max_residual_px=10)
         if red is None:
             return
-        view = (image, self.locator.intrinsics, self.locator.world_to_camera)
-        fit = fit_observed_cube(self, [view], "red", red, tabletop=True)
-        # Ignore sub-two-degree changes from pixel quantization.
-        yaw = float(fit[2]) if fit is not None and abs(fit[2]) > .035 else 0.
-        red = self.locator.tabletop_red_center(*view, red, yaw)
-        if red is None and fit is not None:
-            # Keep the robust pose seed through a partial occlusion. Recheck
-            # the center from both cameras at each guarded descent step.
-            red = fit[:2]
+        red, yaw = self._initial_pose(image, red)
         if red is None:
             return
         self.pickup_xy = red.tolist()

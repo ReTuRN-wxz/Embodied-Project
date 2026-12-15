@@ -1,0 +1,134 @@
+"""Course recording camera priors. Always validate against the actual table."""
+import json
+from pathlib import Path
+
+import numpy as np
+from track1.front_cube import FrontCubeLocator
+
+
+def profile(name):
+    return json.loads(Path(__file__).with_name("front_profiles.json").read_text())[name]
+
+
+def configure(camera, name):
+    """Render the pinhole image expected after rectification, not raw lens pixels."""
+    import sapien
+    from scipy.spatial.transform import Rotation
+
+    cfg = profile(name)
+    t = np.array(cfg["front_from_base"])
+    k = np.array(cfg["rectified_K"])
+    r = t[:, :3]
+    # SAPIEN local forward, left, up mapped into OpenCV right, down, forward.
+    rot = Rotation.from_matrix(r.T @ np.array([[0,-1,0],[0,0,-1],[1,0,0]]))
+    camera.set_local_pose(sapien.Pose(-r.T@t[:,3], rot.as_quat(scalar_first=True)))
+    camera.set_perspective_parameters(.01,5,k[0,0],k[1,1],k[0,2],k[1,2],0)
+
+
+def identify(rgb, task):
+    """Match inner vertical stripes and the two horizontal stripes in raw RGB."""
+    if rgb.shape != (480,640,3) or rgb.dtype != np.uint8:
+        raise ValueError("Need the original 640x480 RGB frame")
+    gray = rgb.mean(axis=2)
+    threshold = min(175., .69*np.percentile(gray[::8,::8],90))
+    def centers(image, rows, windows):
+        hits = [[] for _ in windows]
+        for i in rows:
+            edges = np.flatnonzero(np.diff(np.r_[False,image[i]<threshold,False].astype(int)))
+            for lo,hi in edges.reshape(-1,2):
+                mid = (lo+hi)/2
+                for j,(a,b) in enumerate(windows):
+                    if 12<=hi-lo<=28 and a<mid<b:
+                        hits[j].append(mid)
+        if any(len(h)<len(rows)*.45 for h in hits):
+            raise ValueError("Insufficient visible tape, check exposure or recalibrate")
+        return [np.median(h) for h in hits]
+
+    xy = centers(gray,range(154,310,4),[(151,266),(390,515)])
+    xy += centers(gray.T,range(248,420,4),[(48,150),(305,396)])
+    references = {"lift":[231,478,82,344],"stack":[231,477,82,344],
+                  "sort":[190,437,102,363],"sort_late":[220,465,98,357]}
+    choices = ("sort","sort_late") if task=="sort" else (task,)
+    delta,name = min((np.max(np.abs(np.subtract(xy,references[n]))),n) for n in choices)
+    if delta>6:
+        raise ValueError(f"Unexpected table alignment {xy}, recalibrate before use")
+    return name
+
+
+
+class TableLocator(FrontCubeLocator):
+    """Isolate the dominant coloured component under changes in exposure."""
+
+    red_difference = 32
+    red_ratio = 1.25
+
+    @classmethod
+    def _colored_pixels(cls, rgb, color):
+        from scipy.ndimage import label, binary_fill_holes
+        r,g,b = rgb.astype(np.int16).transpose(2,0,1)
+        if color=="red":
+            mask = (r>60) & (r-np.maximum(g,b)>cls.red_difference) & (r>cls.red_ratio*np.maximum(g,b))
+        elif color=="green":
+            mask = (g>65) & (g-np.maximum(r,b)>18) & (g>1.10*np.maximum(r,b))
+        else:
+            raise ValueError(color)
+        groups,n = label(mask,np.ones((3,3)))
+        if not n:
+            return None
+        sizes = np.bincount(groups.ravel())[1:]
+        if sizes.max()<35:
+            return None
+        y,x = np.where(binary_fill_holes(groups==1+np.argmax(sizes)))
+        return np.column_stack((x,y))+.5
+
+    def locate(self,rgb,color="red",*,max_residual_px=4,allow_hidden_top=False):
+        # A rotated square can be sqrt(2) wider than an axis-aligned box.
+        # Validate its observed silhouette before accepting a coarse box.
+        from track1.stack_inspection import fit_observed_cube
+        from types import SimpleNamespace
+        seed = super().locate(rgb,color,max_residual_px=max(10,max_residual_px),
+                              allow_hidden_top=allow_hidden_top)
+        if seed is None:
+            return None
+        fit = fit_observed_cube(SimpleNamespace(locator=self),
+                                [(rgb,self.intrinsics,self.world_to_camera)],color,seed,tabletop=True)
+        if fit is not None and np.linalg.norm(fit[:2]-seed)<.009:
+            return fit[:2]
+        return super().locate(rgb,color,max_residual_px=min(4,max_residual_px),
+                              allow_hidden_top=allow_hidden_top)
+
+
+class LetterLocator(TableLocator):
+    red_difference = 44
+    red_ratio = 1.45
+
+
+def check_view(cfg, rgb, task):
+    if "recorded_view" in cfg:
+        found = identify(rgb,task)
+        if cfg["recorded_view"] != found:
+            raise ValueError(f"Expected {cfg['recorded_view']}, saw {found}. Refit the front camera")
+
+
+if __name__ == "__main__":
+    import argparse
+    from PIL import Image
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("task", choices=("lift","stack","sort"))
+    parser.add_argument("frame",type=Path)
+    parser.add_argument("output",type=Path)
+    parser.add_argument("--base",type=Path,help="Preserve wrist and jaw settings only")
+    args = parser.parse_args()
+    name = identify(np.array(Image.open(args.frame).convert("RGB")),args.task)
+    cfg = dict(profile(name),recorded_view=name)
+    if args.base:
+        original = json.loads(args.base.read_text())
+        for field in ("wrist_K","wrist_dist","wrist_from_tip","jaw_profile","left_jaw","right_jaw"):
+            if field in original:
+                cfg[field] = original[field]
+    if args.task=="stack" and "wrist_K" not in cfg:
+        parser.error("Stack needs --base with measured wrist_K")
+    with args.output.open("x") as out:
+        json.dump(cfg,out,indent=2)
+    print("Matched",name,"Check independent table points before deployment.")

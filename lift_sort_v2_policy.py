@@ -141,6 +141,8 @@ class DummyPolicy:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 Image.fromarray(frame).save(path)
                 print("Saved front RGB", path, flush=True)
+            from track1.real_front import check_view
+            check_view(self.cfg,frame,"sort" if self.dual else "lift")
             self.start = self.q.copy()
             self.command = {s:q.copy() for s,q in self.q.items()}
             self.plan = self._sequence()

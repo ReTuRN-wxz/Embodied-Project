@@ -76,6 +76,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seeds", nargs="+", type=int, required=True)
     parser.add_argument("--render-seeds", nargs="+", type=int, default=[])
+    parser.add_argument("--front-profile", choices=['stack'], help="Rectified course camera view")
     parser.add_argument("--front-rgb", action="store_true", help="Use front and wrist RGB and joint readings")
     parser.add_argument("--cross-view", action="store_true",
                         help="Estimate a per-episode front principal point correction from the wrist")
@@ -96,7 +97,7 @@ def main():
         parser.error(f"Output directory already exists: {args.out}")
 
     rendering = args.render_seeds or args.front_rgb
-    env = StackEnv(urdf=args.urdf, render_mode="rgb_array" if rendering else None)
+    env = StackEnv(urdf=args.urdf, front_profile=args.front_profile, render_mode="rgb_array" if rendering else None)
     calibration = None
     if args.front_rgb:
         intrinsics, extrinsics = front_calibration(env)
@@ -119,6 +120,7 @@ def main():
         print(f"seed {seed}: {result['outcome']} ({result['center_error_m'] * 1000:.2f} mm final error)", flush=True)
     successes = sum(attempt["success"] for attempt in attempts)
     summary = {
+        "front_profile": args.front_profile,
         "task": "Stack",
         "policy": "front and wrist RGB with proprioception" if args.front_rgb else "scripted collector with simulator poses",
         "front_calibration": calibration,

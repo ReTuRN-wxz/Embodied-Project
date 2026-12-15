@@ -20,14 +20,18 @@ def errors(cfg, samples, folder):
     from PIL import Image
     cfg = corrected(cfg)
     k = intrinsics(cfg["front_K"])
-    loc = ConsoleLocator(k, cfg["front_from_base"])
-    rectify = Rectifier(k, cfg.get("front_dist"))
+    from .real_front import TableLocator, check_view
+    locator = TableLocator if cfg.get("recorded_view") in ("sort","sort_late") else ConsoleLocator
+    loc = locator(intrinsics(cfg.get("rectified_K",k)), cfg["front_from_base"])
+    rectify = Rectifier(k, cfg.get("front_dist"), cfg.get("rectified_K"))
     result = []
     for name, color, x, y in samples:
         with Image.open(folder/name) as im:
             if im.size != (640,480):
                 raise ValueError("Use unmodified 640x480 front images")
             rgb = np.array(im.convert("RGB"))
+        if "recorded_view" in cfg:
+            check_view(cfg,rgb,cfg["recorded_view"].split("_")[0])
         xy = loc.locate(rectify(rgb), color)
         if xy is None:
             raise ValueError(f"Cannot locate {color} in {name}")
