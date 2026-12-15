@@ -40,33 +40,55 @@ def green_pose(policy, rgb):
 
 
 def wrist_center(locator, image, intrinsics, wrist_from_tip, prior):
-    """Refine translation only. Both prior and result are cube poses in the tip frame.
+    """Measure the cube in tip coordinates, normally updating translation only.
 
-    The grasp fixes the heading and the table fixes the initial up vector.
-    A close wrist image resolves small translations, but fitting a free
-    orientation from a clipped outline can tip the block during placement.
-    Reject poor fits and leave the caller's kinematic prediction untouched.
+    The table fixes the initial up vector. Unconstrained rotation from a
+    clipped silhouette can tip the block during placement. If translation
+    alone fails, test just the pitch permitted by rolling between the jaws.
+    Reject ambiguous measurements without changing the kinematic prediction.
     """
     edges = _edges(locator, image, "red")
     if edges is None or len(edges) < 36:
         return None
-    points = (locator.corners - [0., 0., CUBE_HALF]) @ prior[:3, :3].T + prior[:3, 3]
+    relative = (locator.corners - [0., 0., CUBE_HALF]) @ prior[:3, :3].T
+    points = relative + prior[:3, 3]
     if (points @ wrist_from_tip[2, :3] + wrist_from_tip[2, 3]).min() < .015:
         return None
 
-    def residual(delta_mm):
-        uv = locator._project(points + delta_mm / 1000, intrinsics, wrist_from_tip)
+    def residual(delta):
+        # Translation parameters are in mm. Optional pitch is in radians.
+        xyz = points
+        if len(delta) == 4:
+            pitch = Rotation.from_euler("y", delta[3]).as_matrix()
+            xyz = relative @ pitch.T + prior[:3, 3]
+        uv = locator._project(xyz + delta[:3] / 1000, intrinsics, wrist_from_tip)
         planes = ConvexHull(uv).equations
         # Pixel centers lie just inside the silhouette. Only measured edges
         # vote, so the image border cannot become a fictitious cube edge.
         distance = (edges @ planes[:, :2].T + planes[:, 2]).max(axis=1) + .45
-        return np.r_[distance, delta_mm * 2]
+        if len(delta) == 4:
+            return np.r_[distance, delta[:3] * 2, delta[3] * 25]
+        return np.r_[distance, delta * 2]
 
     fit = least_squares(residual, np.zeros(3), bounds=(-5., 5.), loss="soft_l1",
                         f_scale=1.5, max_nfev=25)
-    if (not fit.success or np.percentile(abs(fit.fun[:-3]), 75) > 2
-            or np.linalg.norm(fit.x) > 4.5):
-        return None
     measured = prior.copy()
-    measured[:3, 3] += fit.x / 1000
+    if (fit.success and np.percentile(abs(fit.fun[:-3]), 75) <= 2
+            and np.linalg.norm(fit.x) <= 4.5):
+        measured[:3, 3] += fit.x / 1000
+        return measured
+
+    # A slip must explain a broad, well-resolved outline. A single visible
+    # edge or an optimizer near its bounds is insufficient to change pitch.
+    if len(edges) < 100 or np.min(np.ptp(edges, axis=0)) < 80:
+        return None
+    bounds = np.array([5., 5., 5., .32])
+    fit = least_squares(residual, np.zeros(4), bounds=(-bounds, bounds), loss="soft_l1",
+                        f_scale=1.5, max_nfev=35)
+    if (not fit.success or not .04 < abs(fit.x[3]) < .30
+            or np.linalg.norm(fit.x[:3]) > 4.75
+            or np.percentile(abs(fit.fun[:-4]), 90) > 2.):
+        return None
+    measured[:3, :3] = Rotation.from_euler("y", fit.x[3]).as_matrix() @ prior[:3, :3]
+    measured[:3, 3] += fit.x[:3] / 1000
     return measured

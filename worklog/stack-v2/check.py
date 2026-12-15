@@ -149,6 +149,22 @@ for xy in [[.20,-.04],[.23,-.04],[.18,-.04]]:
 assert run([.20,-.04],[.24,.05],False)[-1] == "close"
 assert run([.20,-.04],[.24,.05],supported=False)[-1] == "seat"
 
+# The optional tracker must never silently consume an assumed wrist mount.
+# These are synthetic intrinsics and a synthetic transform, for tests only.
+path.write_text(json.dumps(dict(fixture, rigid_tracking=True)))
+rejected(reset)
+path.write_text(json.dumps(dict(fixture, rigid_tracking="false")))
+rejected(reset)
+path.write_text(json.dumps(dict(fixture, rigid_tracking=True, cross_view=True,
+                                wrist_from_tip=np.eye(3, 4).tolist())))
+tracked = reset()
+assert tracked.controller.rigid_tracking and not tracked.controller.rescan_home
+assert run([.20,-.04],[.24,.05])[-1] == "retreat"
+assert run([.20,-.04],[.24,.05],False)[-1] == "close"
+assert run([.20,-.04],[.24,.05],supported=False)[-1] == "seat"
+path.write_text(json.dumps(fixture))
+assert not reset().controller.rigid_tracking
+
 from fit_camera import estimate
 from track1.stack_v2 import Rectifier
 from scipy.spatial.transform import Rotation

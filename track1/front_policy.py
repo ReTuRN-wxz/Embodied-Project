@@ -258,6 +258,9 @@ class CameraStack(FrontPolicy):
             red = fit[:2]
         return red, yaw
 
+    def _green_pose(self, image):
+        return green_pose(self, image)
+
     def _stack_phases(self, observe):
         self.pickup_xy = self.goal_xy = self.inspection = None
         self.last_alignment = None
@@ -272,7 +275,7 @@ class CameraStack(FrontPolicy):
         if red is None:
             return
         if self.rigid_tracking:
-            green, quality = green_pose(self, image)
+            green, quality = self._green_pose(image)
             self.clear_start = silhouette_overlap(self.locator, image, "red", red, yaw) >= .90
             # Request the existing single home rescan before moving to pick.
             # Console arms never execute this simulation-only survey.
@@ -289,7 +292,7 @@ class CameraStack(FrontPolicy):
         if np.any(self.front_shift_px):
             # Reproject the original green outline with the corrected camera.
             if self.rigid_tracking:
-                green, quality = green_pose(self, image)
+                green, quality = self._green_pose(image)
             else:
                 green = self.locator.locate(image, "green", max_residual_px=10)
         if result is None:
@@ -315,7 +318,7 @@ class CameraStack(FrontPolicy):
             # A partly hidden green cube can move the apparent center by
             # several millimeters. Keep the clearer support observation.
             if quality < .93:
-                update, score = green_pose(self, reading["image"]["front"])
+                update, score = self._green_pose(reading["image"]["front"])
                 if score > quality:
                     green, quality = update, score
             if quality < .80:

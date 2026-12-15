@@ -32,3 +32,51 @@ Each run applies only one placement policy per seed. No best-of-N selection.
 
 The real robot has different vision, calibration, joint behavior and
 geometry. These paired rates do not measure physical success.
+
+## Confirmation and recording replay
+
+Use the revision adding [confirm.csv](confirm.csv) to reproduce the bounded
+pitch run. The first 600 pairs were already used for development when
+the independent 900 pairs began. The two datasets are kept separate.
+
+```bash
+export PYTHONPATH=.
+bash worklog/stack-rigid/run_pairs.sh confirm runs/rigid-confirm
+python worklog/stack-rigid/paired.py confirm
+python worklog/stack-rigid/recorded.py "$CONSOLE" "$STACK_DATA"
+python worklog/stack-v2/check.py "$(dirname "$CONSOLE")" "$STACK_DATA"
+```
+
+Set CONSOLE to the V2 robot_console directory, STACK_DATA to the extracted
+eai/stack directory. The recording audit decodes the course videos locally.
+It checks the first action only. The synthetic wrist fixture it writes
+under runs/stack-rigid/offline must never be used for a live calibration.
+
+## Videos
+
+Use the same seed and bias for both policies. The side camera is added to
+the scene for media only. Its frames and the displayed errors are unavailable
+to the controller. Both sides advance at 30 control ticks per second,
+displaying every second tick. The last frame is held after each episode.
+
+```bash
+export PYTHONPATH=.
+for spec in "22009 2" "12130 0"; do
+    set -- $spec
+    for tag in baseline improved; do
+        flag=--no-rigid-tracking
+        if [ "$tag" = improved ]; then flag=--rigid-tracking; fi
+        STACK_BIAS_MM=$2 python worklog/stack-rigid/frames.py --front-profile stack \
+            --front-rgb --cross-view --rescan-home "$flag" --seeds "$1" --render-seeds "$1" \
+            --out "runs/${tag}side$1"
+    done
+    python worklog/stack-rigid/compare.py "runs/baselineside$1" "runs/improvedside$1" \
+        "$1" "runs/compare-$1.mp4" --bias "$2"
+done
+```
+
+The first scene shows a held-out failure at release and the second a
+previous development slip. The local video encoder uses PyAV with libx264
+and Pillow. On Linux pass --font and --latin paths to installed Chinese
+and bold Latin fonts when running compare.py. Generated videos are local,
+outside version control.

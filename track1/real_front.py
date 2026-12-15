@@ -103,6 +103,12 @@ class LetterLocator(TableLocator):
     red_ratio = 1.45
 
 
+class LowContrastLocator(TableLocator):
+    """Retain a faded printed face for the whole-silhouette check only."""
+    red_difference = 26
+    red_ratio = 1.17
+
+
 def check_view(cfg, rgb, task):
     if "recorded_view" in cfg:
         found = identify(rgb,task)
@@ -110,13 +116,13 @@ def check_view(cfg, rgb, task):
             raise ValueError(f"Expected {cfg['recorded_view']}, saw {found}. Refit the front camera")
 
 
-def silhouette_pose(locator, image, seed):
+def silhouette_pose(locator, image, seed, *, color="red", mask=TableLocator):
     """Fallback for a printed cube. Compare the entire mask to the projected solid."""
     from scipy.optimize import least_squares
     from scipy.spatial import ConvexHull
     from scipy.spatial.transform import Rotation
 
-    pixels = TableLocator._colored_pixels(image, "red")
+    pixels = mask._colored_pixels(image, color)
     if pixels is None or not 500 <= len(pixels) <= 2300:
         return None
     low, high = pixels.min(0), pixels.max(0)
@@ -166,6 +172,8 @@ if __name__ == "__main__":
     parser.add_argument("--base",type=Path,help="Preserve wrist and jaw settings only")
     parser.add_argument("--cross-view",action="store_true",
                         help="Use wrist compensation with a verified Stack wrist calibration")
+    parser.add_argument("--rigid-tracking",action="store_true",
+                        help="Use bounded Stack wrist tracking with measured wrist intrinsics and mount")
     args = parser.parse_args()
     name = identify(np.array(Image.open(args.frame).convert("RGB")),args.task)
     cfg = dict(profile(name),recorded_view=name)
@@ -176,13 +184,16 @@ if __name__ == "__main__":
                 cfg[field] = original[field]
     if args.task=="stack" and "wrist_K" not in cfg:
         parser.error("Stack needs --base with measured wrist_K")
-    if args.cross_view:
+    if args.cross_view or args.rigid_tracking:
         if args.task != "stack" or "wrist_from_tip" not in cfg:
-            parser.error("--cross-view requires Stack and measured wrist_from_tip in --base")
+            parser.error("Wrist options require Stack and measured wrist_from_tip in --base")
         from track1.stack_v2 import extrinsics, intrinsics
         extrinsics(cfg["wrist_from_tip"])
         intrinsics(cfg["wrist_K"])
-        cfg["cross_view"] = True
+        if args.cross_view:
+            cfg["cross_view"] = True
+        if args.rigid_tracking:
+            cfg["rigid_tracking"] = True
     with args.output.open("x") as out:
         json.dump(cfg,out,indent=2)
     print("Matched",name,"Check independent table points before deployment.")

@@ -81,6 +81,19 @@ def tracking():
     np.testing.assert_allclose(held[:3, :3], (tip @ prior)[:3, :3])
     assert np.linalg.norm((held - tip @ pose)[:3, 3]) < .00025
 
+    # Rolling between the two jaws changes both the outline and its center.
+    # The single-axis fallback must recover that motion without fitting yaw.
+    for angle in [.18, -.16]:
+        slipped = pose.copy()
+        slipped[:3, :3] = Rotation.from_euler("y", angle).as_matrix() @ pose[:3, :3]
+        slipped[:3, 3] += [-.0004, -.0001, .003]
+        rgb = frame(loc, slipped, [190, 25, 25])
+        estimate = wrist_center(loc, rgb, k, ex, pose)
+        assert estimate is not None
+        delta = Rotation.from_matrix(estimate[:3, :3] @ slipped[:3, :3].T)
+        assert delta.magnitude() < .01
+        assert np.linalg.norm(estimate[:3, 3] - slipped[:3, 3]) < .00025
+
 
 if __name__ == "__main__":
     support()

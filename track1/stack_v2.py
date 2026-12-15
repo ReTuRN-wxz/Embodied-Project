@@ -61,6 +61,15 @@ class ConsoleLocator(FrontCubeLocator):
         return np.r_[pixels.min(axis=0), pixels.max(axis=0)]
 
 
+class PrintedStackLocator(ConsoleLocator):
+    """Fill internal letter holes before scoring either visible silhouette."""
+
+    @classmethod
+    def _colored_pixels(cls, rgb, color):
+        from track1.real_front import LetterLocator
+        return LetterLocator._colored_pixels(rgb, color)
+
+
 class ConsoleStack(CameraStack):
     """Same waypoint generator as CameraStack, with FK from the course URDF."""
 
@@ -84,6 +93,15 @@ class ConsoleStack(CameraStack):
         self.upper = np.minimum.reduce([np.array(bounds)[:, 1], hi, bound])
         from track1.real_front import TableLocator
         locator = TableLocator if calibration.get("recorded_view") in ("sort","sort_late") else ConsoleLocator
+        self.recorded_stack = calibration.get("recorded_view") == "stack"
+        self.rigid_tracking = calibration.get("rigid_tracking", False)
+        if type(self.rigid_tracking) is not bool:
+            raise ValueError("rigid_tracking must be a boolean")
+        if self.rigid_tracking:
+            if "wrist_from_tip" not in calibration:
+                raise ValueError("Rigid tracking requires measured wrist_from_tip")
+            if self.recorded_stack:
+                locator = PrintedStackLocator
         self.locator = locator(intrinsics(calibration.get("rectified_K", calibration["front_K"])),
                                extrinsics(calibration["front_from_base"]))
         if self.locator.camera_origin[2] <= 0:
@@ -102,7 +120,20 @@ class ConsoleStack(CameraStack):
             "wrist": Rectifier(self.wrist_intrinsics, calibration.get("wrist_dist")),
         }
         self.cross_view_calibration = calibration.get("cross_view") is True
-        self.recorded_stack = calibration.get("recorded_view") == "stack"
+
+    def _green_pose(self, image):
+        xy, quality = super()._green_pose(image)
+        if not self.recorded_stack or xy is None or quality >= .80:
+            return xy, quality
+        from track1.real_front import silhouette_pose
+        from track1.stack_tracking import silhouette_overlap
+        # A letter can cut through the outer edge. Fit the same bounded
+        # support-line model as for red, with the green color mask.
+        fit = silhouette_pose(self.locator, image, xy, color="green")
+        if fit is None:
+            return xy, quality
+        center, yaw = fit
+        return center, silhouette_overlap(self.locator, image, "green", center, yaw)
 
     def _initial_pose(self, image, red, locator=None):
         if not self.recorded_stack:
@@ -116,8 +147,10 @@ class ConsoleStack(CameraStack):
             if (center is not None and np.linalg.norm(center-red)<.009
                     and .15<=center[0]<=.314 and abs(center[1])<=.083):
                 return center, yaw
-        from track1.real_front import silhouette_pose
+        from track1.real_front import LowContrastLocator, silhouette_pose
         result = silhouette_pose(self.locator, image, red)
+        if result is None and self.rigid_tracking:
+            result = silhouette_pose(self.locator, image, red, mask=LowContrastLocator)
         return result if result is not None else (None, 0.)
 
     def _tip_transform(self, angles):
