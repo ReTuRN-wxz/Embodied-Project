@@ -46,6 +46,21 @@ class FrontPolicy(ArmPlanner):
 
 
 class CameraStack(FrontPolicy):
+    visual_feedback = False
+    placement_feedback = False
+    _feedback_transform = None
+
+    def _nominal_tip(self, angles):
+        return super()._tip_transform(angles)
+
+    def _tip_transform(self, angles):
+        if self._feedback_transform is None:
+            return self._nominal_tip(angles)
+        bias, shift = self._feedback_transform
+        tip = self._nominal_tip(angles - bias).astype(float)
+        tip[:3, 3] += shift
+        return tip
+
     # Nominal target offset before the measured near-seat correction.
     placement_bias_m = 0.002
     # Median stationary interval before opening in the 30 Hz Stack demos.
@@ -172,23 +187,43 @@ class CameraStack(FrontPolicy):
         return True
 
     def _guarded_pickup(self, observe, red, yaw=0.):
+        from track1.stack_feedback import sample, update_at_clearance
+
+        reacquire = False
         for attempt in range(2):
             pickup, lift = self._plan_pickup(red, yaw)
             if not pickup:
                 return
             approach, descend, close = pickup
-            samples = [] if attempt == 0 and self.cross_view_calibration else None
+            feedback = self.visual_feedback and (attempt == 0 or reacquire)
+            samples = [] if attempt == 0 and self.cross_view_calibration and not feedback else None
             if attempt == 0:
                 yield approach
+                if feedback:
+                    first = sample(self, observe())
                 if samples is not None:
                     self._pickup_center(observe(), red, yaw, samples)
+            elif reacquire:
+                # A new discrepancy appeared after the first two views.
+                # Start a fresh pair above the cube, never fit across a jump.
+                if np.max(np.abs(approach.target[:5] - actual_q[:5])) > .18:
+                    self.feedback_log.append(dict(status="recovery_limit"))
+                    return
+                yield Waypoint("visual_reacquire", approach.target, 18)
+                first = sample(self, observe())
             # After recovery the jaws are already above the block; start at the
             # new high waypoint so the correction takes place in free space.
             # Reuse the already verified fixed-attitude lift path in reverse.
-            path = ((lift[-1].target, 14), (lift[3].target, 8),
-                    (lift[1].target, 6), (descend.target, 10))
-            for index, (target, steps) in enumerate(path):
+            for index, steps in enumerate((14, 8, 6, 10)):
+                target = (lift[-1], lift[3], lift[1], descend)[index].target
                 yield Waypoint("descend", np.r_[target[:5], .60], steps)
+                if feedback and index == 0:
+                    updated = yield from update_at_clearance(
+                        self, observe, red, yaw, [first, sample(self, observe())], (pickup, lift))
+                    if updated is None:
+                        return
+                    pickup, lift = updated
+                    _, descend, close = pickup
                 pair = samples if index == 0 else None
                 seen = self._pickup_center(observe(), red, yaw, pair)
                 if pair is not None and self._correct_front_center(red, pair):
@@ -204,12 +239,24 @@ class CameraStack(FrontPolicy):
             yield Waypoint("pickup_clear", np.r_[lift[-1].target[:5], .60], 18)
             if attempt == 0:
                 reading = observe()
-                actual = self._tip_transform(reading["state"]["right_arm"][:5])
+                actual_q = reading["state"]["right_arm"][:5]
+                actual = self._tip_transform(actual_q)
                 if actual[2, 3] < 2 * CUBE_HALF + .010:
                     return
-                red = self._pickup_center(reading, red, yaw)
-                if red is None:
+                seen = self._pickup_center(reading, red, yaw)
+                if seen is None and self.visual_feedback:
+                    # A stationary front target plus conflicting wrist view
+                    # permits one new calibration attempt within the old budget.
+                    front = self.locator.tabletop_red_center(
+                        reading["image"]["front"], self.locator.intrinsics,
+                        self.locator.world_to_camera, red, yaw)
+                    if front is None or np.linalg.norm(front - red) > .0015:
+                        return
+                    reacquire = True
+                elif seen is None:
                     return
+                else:
+                    red = seen
         return
 
     cross_view_calibration = False
@@ -217,10 +264,14 @@ class CameraStack(FrontPolicy):
     def phases(self, observe):
         initial_locator = self.locator
         self.front_shift_px = np.zeros(2)
+        self.feedback_log = []
+        self.placement_log = []
+        self._feedback_transform = None
         try:
             yield from self._stack_phases(observe)
         finally:
             self.locator = initial_locator
+            self._feedback_transform = None
 
     def _stack_phases(self, observe):
         self.pickup_xy = self.goal_xy = self.inspection = None
@@ -323,27 +374,16 @@ class CameraStack(FrontPolicy):
         if alignment is None:
             return
         reference, angles, actual = alignment
-        # Compare vertical joint tracking against the free-space baseline. A supported
-        # cube resists further descent; keep the jaws closed if this signal is absent.
-        free_lag = actual[2, 3] - self._tip_transform(angles)[2, 3]
-        for millimetres in range(7, -11, -1):
-            angles, residual = self._vertical_target(reference, millimetres / 1000, angles)
-            if residual > 0.001:
+        if self.placement_feedback:
+            from track1.stack_place import place
+            angles = yield from place(self, observe, alignment, green)
+            if angles is None:
                 return
-            yield Waypoint("seat", np.r_[angles, 0.0], 4)
-            joints = observe()["state"]["right_arm"]
-            if not self._has_grip(joints):
-                return
-            actual = self._tip(joints, origin)
-            lag = actual[2, 3] - self._tip_transform(angles)[2, 3] - free_lag
-            if millimetres <= 4 and lag > 0.0007:
-                break
         else:
-            return
-        if self.settle_steps:
-            yield Waypoint("settle", np.r_[angles, 0.0], self.settle_steps)
-        if not self._has_grip(observe()["state"]["right_arm"]):
-            return
+            seat = yield from self._seat(observe, reference, angles, actual)
+            if seat is None:
+                return
+            angles, _, _ = seat
         yield Waypoint("release", np.r_[angles, 0.65], 25)
         release_tip = self._tip_transform(angles).astype(float)
         for height in (0.005, 0.010, 0.015, 0.020, 0.025, 0.030):
@@ -363,6 +403,34 @@ class CameraStack(FrontPolicy):
         if verdict["label"] == "offset":
             yield from self._reseat(observe, np.array(verdict["red_xy"]),
                                     np.array(verdict["green_xy"]), retreat_target, yaw)
+
+    def _seat(self, observe, reference, angles, actual, monitor=None):
+        origin = np.zeros(3)
+        # Compare vertical joint tracking against the free-space baseline. A supported
+        # cube resists further descent; keep the jaws closed if this signal is absent.
+        free_lag = actual[2, 3] - self._tip_transform(angles)[2, 3]
+        for millimetres in range(7, -11, -1):
+            angles, residual = self._vertical_target(reference, millimetres / 1000, angles)
+            if residual > 0.001:
+                return
+            yield Waypoint("seat", np.r_[angles, 0.0], 4)
+            reading = observe()
+            joints = reading["state"]["right_arm"]
+            if not self._has_grip(joints):
+                return
+            actual = self._tip(joints, origin)
+            lag = actual[2, 3] - self._tip_transform(angles)[2, 3] - free_lag
+            if millimetres <= 4 and lag > 0.0007:
+                break
+            if monitor is not None and millimetres in (6, 3, 0) and monitor(reading, millimetres):
+                return angles, millimetres / 1000, False
+        else:
+            return
+        if self.settle_steps:
+            yield Waypoint("settle", np.r_[angles, 0.0], self.settle_steps)
+        if not self._has_grip(observe()["state"]["right_arm"]):
+            return
+        return angles, millimetres / 1000, True
 
     def _align_for_seat(self, observe, reference, angles, offset, green, use_tracking):
         origin = np.zeros(3)

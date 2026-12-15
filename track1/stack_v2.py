@@ -61,6 +61,27 @@ class ConsoleLocator(FrontCubeLocator):
         return np.r_[pixels.min(axis=0), pixels.max(axis=0)]
 
 
+class ExteriorLocator(ConsoleLocator):
+    """Optional real RGB cleanup. Keep the largest blob and fill enclosed print."""
+    @staticmethod
+    def _colored_pixels(rgb, color):
+        from scipy.ndimage import binary_fill_holes, label
+        pixels = FrontCubeLocator._colored_pixels(rgb, color)
+        if pixels is None:
+            return None
+        cols, rows = pixels.astype(int).T
+        x0, y0 = cols.min(), rows.min()
+        mask = np.zeros((int(np.ptp(rows)) + 1, int(np.ptp(cols)) + 1), bool)
+        mask[rows - y0, cols - x0] = True
+        if color == "red":
+            regions, _ = label(mask, np.ones((3, 3)))
+            mask = regions == (np.argmax(np.bincount(regions.ravel())[1:]) + 1)
+        if mask.sum() < 16:
+            return None
+        v, u = np.where(binary_fill_holes(mask))
+        return np.column_stack((u + x0, v + y0)) + .5
+
+
 class ConsoleStack(CameraStack):
     """Same waypoint generator as CameraStack, with FK from the course URDF."""
 
@@ -82,8 +103,9 @@ class ConsoleStack(CameraStack):
         lo, hi = np.deg2rad(limits[:5]).T
         self.lower = np.maximum.reduce([np.array(bounds)[:, 0], lo, -bound])
         self.upper = np.minimum.reduce([np.array(bounds)[:, 1], hi, bound])
-        self.locator = ConsoleLocator(intrinsics(calibration["front_K"]),
-                                        extrinsics(calibration["front_from_base"]))
+        locator = ExteriorLocator if calibration.get("outer_contours") is True else ConsoleLocator
+        self.locator = locator(intrinsics(calibration["front_K"]),
+                               extrinsics(calibration["front_from_base"]))
         if self.locator.camera_origin[2] <= 0:
             raise ValueError("Front camera must be above table in right base coordinates")
         self.wrist_intrinsics = intrinsics(calibration["wrist_K"])
@@ -99,8 +121,12 @@ class ConsoleStack(CameraStack):
             "wrist": Rectifier(self.wrist_intrinsics, calibration.get("wrist_dist")),
         }
         self.cross_view_calibration = calibration.get("cross_view") is True
+        self.visual_feedback = calibration.get("visual_feedback") is True
+        self.placement_feedback = calibration.get("placement_feedback") is True
+        if self.visual_feedback and self.cross_view_calibration:
+            raise ValueError("Select visual_feedback or cross_view, not both")
 
-    def _tip_transform(self, angles):
+    def _nominal_tip(self, angles):
         pose = np.eye(4)
         for frame, c, s in zip(self.frames, np.cos(angles), np.sin(angles), strict=True):
             pose = pose @ frame
