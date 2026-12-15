@@ -56,6 +56,8 @@ class CameraStack(FrontPolicy):
     # The evaluator enables this only for the simulated Stack camera when
     # a HOME survey is disabled. Do not assume that pose on the console.
     occlusion_tracking = False
+    # Refine small errors even with a clear view on a calibrated V2 rig.
+    refined_tracking = False
     partial_start = False
     clear_start = False
     # Median stationary interval before opening in the 30 Hz Stack demos.
@@ -90,7 +92,7 @@ class CameraStack(FrontPolicy):
         if self.rigid_tracking:
             measured = wrist_center(self.locator, reading["image"]["wrist"],
                                     self.wrist_intrinsics, self.wrist_from_tip, offset,
-                                    fine=self.occlusion_tracking and not self.rescan_home)
+                                    fine=self._refine_measurements())
             self._held_visible = measured is not None
             return tip @ (offset if measured is None else measured)
         prior = tip @ offset
@@ -178,6 +180,9 @@ class CameraStack(FrontPolicy):
             return None
         return front if wrist is None else wrist
 
+    def _refine_measurements(self):
+        return (self.occlusion_tracking or self.refined_tracking) and not self.rescan_home
+
     def _correct_front_center(self, red, samples):
         """Estimate a small front-camera image shift while the open hand is clear."""
         if len(samples) != 2 or np.linalg.norm(samples[0] - samples[1]) >= .0005:
@@ -192,7 +197,7 @@ class CameraStack(FrontPolicy):
         delta = pixels[0] - pixels[1]
         # For a partial first view the 1.5 mm guard above is sufficient.
         # A second minimum in pixels depends on where the cube is on the table.
-        threshold = 0. if self.occlusion_tracking and not self.rescan_home else 1.5
+        threshold = 0. if self._refine_measurements() else 1.5
         if not threshold < np.linalg.norm(delta) <= 8:
             return False
         # The shift is unobservable from a single stationary front view.
@@ -277,6 +282,10 @@ class CameraStack(FrontPolicy):
 
     def _green_pose(self, image):
         return green_pose(self, image)
+
+    def _support_height(self, angles):
+        """Commanded height for the contact check in this controller's units."""
+        return self._tip_transform(angles)[2, 3]
 
     def _stack_phases(self, observe):
         self.pickup_xy = self.goal_xy = self.inspection = None
@@ -432,7 +441,9 @@ class CameraStack(FrontPolicy):
         reference, angles, actual = alignment
         # Compare vertical joint tracking against the free-space baseline. A supported
         # cube resists further descent; keep the jaws closed if this signal is absent.
-        free_lag = actual[2, 3] - self._tip_transform(angles)[2, 3]
+        free_lag = actual[2, 3] - self._support_height(angles)
+        if not np.isfinite(free_lag):
+            return
         free_samples = [0.]
         for millimetres in range(7, -11, -1):
             angles, residual = self._vertical_target(reference, millimetres / 1000, angles)
@@ -443,12 +454,12 @@ class CameraStack(FrontPolicy):
             if not self._has_grip(joints):
                 return
             actual = self._tip(joints, origin)
-            lag = actual[2, 3] - self._tip_transform(angles)[2, 3] - free_lag
+            lag = actual[2, 3] - self._support_height(angles) - free_lag
+            if not np.isfinite(lag):
+                return
             if millimetres > 4:
                 free_samples.append(lag)
                 continue
-            if not np.isfinite(lag):
-                return
             if lag <= .0007:
                 continue
             if self.settle_steps:
@@ -458,7 +469,7 @@ class CameraStack(FrontPolicy):
                 return
             if self.rigid_tracking and self.settle_steps and millimetres > 0:
                 held_tip = self._tip(joints, origin)
-                settled = held_tip[2, 3] - self._tip_transform(angles)[2, 3] - free_lag
+                settled = held_tip[2, 3] - self._support_height(angles) - free_lag
                 if not np.isfinite(settled):
                     return
                 if temporary_resistance(millimetres, lag, settled, free_samples):

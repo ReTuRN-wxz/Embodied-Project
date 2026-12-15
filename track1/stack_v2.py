@@ -97,6 +97,11 @@ class ConsoleStack(CameraStack):
         self.rigid_tracking = calibration.get("rigid_tracking", False)
         if type(self.rigid_tracking) is not bool:
             raise ValueError("rigid_tracking must be a boolean")
+        self.encoder_contact = calibration.get("encoder_contact", self.rigid_tracking)
+        if type(self.encoder_contact) is not bool:
+            raise ValueError("encoder_contact must be a boolean")
+        self._arm_spans = np.rint(scale[:5] * 4095 * 200 / 360)
+        self._sent_arm_rad = None
         if self.rigid_tracking:
             if "wrist_from_tip" not in calibration:
                 raise ValueError("Rigid tracking requires measured wrist_from_tip")
@@ -120,6 +125,7 @@ class ConsoleStack(CameraStack):
             "wrist": Rectifier(self.wrist_intrinsics, calibration.get("wrist_dist")),
         }
         self.cross_view_calibration = calibration.get("cross_view") is True
+        self.refined_tracking = self.rigid_tracking and self.cross_view_calibration
 
     def _green_pose(self, image):
         xy, quality = super()._green_pose(image)
@@ -165,6 +171,23 @@ class ConsoleStack(CameraStack):
     def record_width(self, percent):
         lo, hi = self.profile["band"]
         self.held_ticks = self.held_ticks + 1 if lo <= percent <= hi else 0
+
+    def record_command(self, native):
+        """Predict the integer arm targets encoded by the last normalized action."""
+        if self.encoder_contact:
+            spans = self._arm_spans
+            ticks = np.floor((native[:5].astype(float) + 100.) * spans / 200.)
+            self._sent_arm_rad = (ticks - spans / 2) * (2 * np.pi / 4095)
+
+    def _support_height(self, angles):
+        if not self.encoder_contact:
+            return super()._support_height(angles)
+        # Ignore quantization as a source of apparent contact. A target that
+        # is still rate-limited by more than one tick cannot establish support.
+        sent = self._sent_arm_rad
+        if sent is None or np.max(abs(angles - sent)) > 2 * np.pi / 4095 + 1e-6:
+            return float("nan")
+        return self._tip_transform(sent)[2, 3]
 
     def _has_grip(self, joints):
         # The sixth component is always measured percent in this backend.

@@ -36,12 +36,14 @@ def read_events(path):
 def test(folder, adapter, spans, cache):
     camera, calls, phases = read_events(folder)
     settings = cache / "synthetic-only.json"
-    settings.write_text(json.dumps(dict(camera, offline_only=True)))
+    # These tapes predate the encoded contact target. Match that revision.
+    settings.write_text(json.dumps(dict(camera, offline_only=True, encoder_contact=False)))
     os.environ["STACK_V2_CALIBRATION"] = str(settings)
     adapter.reset("stack", normalized=True)
     scale = np.r_[spans[:5]*360/4095/200, 1.]
     adapter.set_normalized_scales({"right_arm": scale})
     policy = adapter.policy
+    policy.controller.refined_tracking = False
     profile = policy.controller.profile
     times = list(calls)
     measurements = np.array([q for _, q in calls.values()])

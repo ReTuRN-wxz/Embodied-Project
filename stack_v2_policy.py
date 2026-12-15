@@ -161,4 +161,6 @@ class DummyPolicy:
         elif self.hold is not None:
             self.command += np.clip(self.hold-self.command, -limit, limit)
         degrees = np.r_[np.rad2deg(self.command[:5]), self.command[5]]
-        return degrees_to_normalized(degrees, self.scale)
+        native = degrees_to_normalized(degrees, self.scale)
+        self.controller.record_command(native)
+        return native

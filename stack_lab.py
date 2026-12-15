@@ -64,7 +64,9 @@ def preflight(cfg, video):
     adapter.reset("stack", normalized=True)
     # Only validate loading here. Live scales come from the official console.
     adapter.set_normalized_scales({"right_arm":np.r_[np.full(5,2200*360/4095/200), 1.]})
-    print("Stack settings", {key: camera.get(key, False) for key in ("cross_view", "rigid_tracking")})
+    active = adapter.policy.controller
+    print("Stack settings", dict(cross_view=active.cross_view_calibration,
+                                 rigid_tracking=active.rigid_tracking, encoder_contact=active.encoder_contact))
     if video:
         rec.av.codec.Codec("libx264","w")
     missing = [m for m in ("cv2", "tkinter", "PIL.ImageTk", "lerobot", "serial")
