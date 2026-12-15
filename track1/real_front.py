@@ -110,6 +110,51 @@ def check_view(cfg, rgb, task):
             raise ValueError(f"Expected {cfg['recorded_view']}, saw {found}. Refit the front camera")
 
 
+def silhouette_pose(locator, image, seed):
+    """Fallback for a printed cube. Compare the entire mask to the projected solid."""
+    from scipy.optimize import least_squares
+    from scipy.spatial import ConvexHull
+    from scipy.spatial.transform import Rotation
+
+    pixels = TableLocator._colored_pixels(image, "red")
+    if pixels is None or not 500 <= len(pixels) <= 2300:
+        return None
+    low, high = pixels.min(0), pixels.max(0)
+    if np.any(high-low>72) or np.any(low<3) or np.any(high>[636,476]):
+        return None
+    # Match support lines of the two convex silhouettes in 32 directions.
+    theta = np.arange(32)*np.pi/16
+    directions = np.stack([np.cos(theta),np.sin(theta)])
+    observed = (pixels@directions).max(0)+.5
+
+    def project(x):
+        corners = Rotation.from_euler("z",x[2]).apply(locator.corners)
+        return locator._project(corners+[*x[:2],0],locator.intrinsics,locator.world_to_camera)
+
+    def residual(x):
+        return (project(x)@directions).max(0)-observed
+
+    candidates = []
+    for angle in (0.,-.45,.45):
+        fit = least_squares(residual,[*seed,angle],loss="soft_l1",max_nfev=35)
+        if fit.success:
+            candidates.append(fit)
+    if not candidates:
+        return None
+    best = min(candidates,key=lambda f:f.cost)
+    x,y,angle = best.x
+    if (not (.15<=x<=.314 and abs(y)<=.083) or np.linalg.norm(best.x[:2]-seed)>.005
+            or np.median(abs(best.fun))>2):
+        return None
+    hull = ConvexHull(project(best.x))
+    planes = hull.equations
+    overlap = np.count_nonzero((pixels@planes[:,:2].T+planes[:,2]).max(1)<=0)
+    iou = overlap / (len(pixels)+hull.volume-overlap)
+    if iou < .80:
+        return None
+    return best.x[:2], (angle+np.pi/4)%(np.pi/2)-np.pi/4
+
+
 if __name__ == "__main__":
     import argparse
     from PIL import Image
@@ -119,6 +164,8 @@ if __name__ == "__main__":
     parser.add_argument("frame",type=Path)
     parser.add_argument("output",type=Path)
     parser.add_argument("--base",type=Path,help="Preserve wrist and jaw settings only")
+    parser.add_argument("--cross-view",action="store_true",
+                        help="Use wrist compensation with a verified Stack wrist calibration")
     args = parser.parse_args()
     name = identify(np.array(Image.open(args.frame).convert("RGB")),args.task)
     cfg = dict(profile(name),recorded_view=name)
@@ -129,6 +176,13 @@ if __name__ == "__main__":
                 cfg[field] = original[field]
     if args.task=="stack" and "wrist_K" not in cfg:
         parser.error("Stack needs --base with measured wrist_K")
+    if args.cross_view:
+        if args.task != "stack" or "wrist_from_tip" not in cfg:
+            parser.error("--cross-view requires Stack and measured wrist_from_tip in --base")
+        from track1.stack_v2 import extrinsics, intrinsics
+        extrinsics(cfg["wrist_from_tip"])
+        intrinsics(cfg["wrist_K"])
+        cfg["cross_view"] = True
     with args.output.open("x") as out:
         json.dump(cfg,out,indent=2)
     print("Matched",name,"Check independent table points before deployment.")

@@ -78,13 +78,15 @@ def main():
     parser.add_argument("--render-seeds", nargs="+", type=int, default=[])
     parser.add_argument("--front-profile", choices=['stack'], help="Rectified course camera view")
     parser.add_argument("--front-rgb", action="store_true", help="Use front and wrist RGB and joint readings")
-    parser.add_argument("--cross-view", action="store_true",
+    parser.add_argument("--cross-view", action=argparse.BooleanOptionalAction, default=None,
                         help="Estimate a per-episode front principal point correction from the wrist")
     parser.add_argument("--red-xy", nargs=2, type=float, metavar=("X", "Y"))
     parser.add_argument("--green-xy", nargs=2, type=float, metavar=("X", "Y"))
     parser.add_argument("--urdf", type=Path, default=COURSE_URDF)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    if args.cross_view is None:
+        args.cross_view = args.front_rgb and args.front_profile == "stack"
     if args.cross_view and not args.front_rgb:
         parser.error("--cross-view requires --front-rgb")
     if len(set(args.seeds)) != len(args.seeds) or any(seed < 0 for seed in args.seeds):

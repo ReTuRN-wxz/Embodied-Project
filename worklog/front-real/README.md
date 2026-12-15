@@ -26,3 +26,13 @@ export SORT_V2_CALIBRATION="$PWD/sort-checked.json"
 Lift 对应 LIFT_V2_CALIBRATION，另需右臂的 LIFT_V2_FOLLOWER。Stack 按 [Stack 速查](../stack-v2/quickstart.md) 将复核后的文件交给 setup。命令拒绝写出时请排查机位、反光、基座位置和实测点。2 mm 是参考点筛查阈值，不能证明真实夹取精度。使用带 recorded_view 的配置时，V2 首帧会复核当前画面，机位不匹配会停止，避免自动套用另一机位的残差补偿。
 
 仿真渲染的是去畸变后的前视图，未复刻原始镜头的边缘黑区、文字、光照、机械臂起始姿态、摩擦和腕部相机。真实数据的首步可行率与真机任务成功率需分开报告。
+
+## Stack 双相机补偿
+
+仿真选择 --front-rgb --front-profile stack 时默认启用腕部补偿。复现原版时显式加 --no-cross-view。真实 V2 默认关闭。核实腕部内参 wrist_K 和末端到腕部相机的变换 wrist_from_tip 后，可以生成开启补偿的候选配置。
+
+```bash
+python -m track1.real_front stack stack.png stack-dual.json --base wrist-calibration.json --cross-view
+```
+
+继续按上面的流程做前视标定复核。需要腕部连续两次位置估计一致才会补偿。若腕部图像方向或外参不符，请使用关闭补偿的配置。现场不能直接套用录像回放的模拟编码器参数和占位腕部内参。

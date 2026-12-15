@@ -116,7 +116,9 @@ class ConsoleStack(CameraStack):
             if (center is not None and np.linalg.norm(center-red)<.009
                     and .15<=center[0]<=.314 and abs(center[1])<=.083):
                 return center, yaw
-        return None, 0.
+        from track1.real_front import silhouette_pose
+        result = silhouette_pose(self.locator, image, red)
+        return result if result is not None else (None, 0.)
 
     def _tip_transform(self, angles):
         pose = np.eye(4)
