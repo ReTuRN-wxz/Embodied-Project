@@ -264,3 +264,105 @@ def rotated_support(locator, image, intrinsics, extrinsics, goal):
     if np.linalg.eigvalsh(normals.T @ normals / len(normals))[0] < .12:
         return goal
     return fit[:2]
+
+
+def visible_pose(policy, image, joints, color, seed):
+    """Fit a partially covered table cube from the exposed side of the arm.
+
+    A wrist above the table casts a predictable *direction* of occlusion
+    in the front camera. Project the measured wrist origin, then fit arcs
+    facing away from it. No simulator mask, depth or object pose is used.
+    """
+    if seed is None:
+        return None
+    locator = policy.locator
+    pixels = locator._colored_pixels(image, color)
+    if pixels is None:
+        return None
+    if color == "green":
+        u, v = pixels.astype(int).T
+        rgb = image[v, u].astype(np.int16)
+        chroma = rgb[:, 1] - np.maximum(rgb[:, 0], rgb[:, 2])
+        pixels = pixels[chroma >= .5 * np.median(chroma)]
+    if (not 450 <= len(pixels) <= 2200 or min(np.ptp(pixels, axis=0)) < 18
+            or max(np.ptp(pixels, axis=0)) > 70):
+        return None
+    k, ex = locator.intrinsics, locator.world_to_camera
+    tip = policy._tip_transform(joints[:5])
+    wrist = policy.wrist_from_tip @ np.linalg.inv(tip)
+    eye = -wrist[:, :3].T @ wrist[:, 3]
+    if tip[2, 3] < .065 or eye[2] < .075 or ex[2, :3] @ eye + ex[2, 3] < .025:
+        return None
+    away = pixels.mean(axis=0) - locator._project(eye[None], k, ex)[0]
+    distance = np.linalg.norm(away)
+    if not 25 < distance < 210:
+        return None
+    away /= distance
+
+    theta = np.arange(64) * np.pi / 32
+    directions = np.stack([np.cos(theta), np.sin(theta)], axis=1)
+    observed = (pixels @ directions.T).max(0) + .45
+    visible = directions @ away
+    # Coarse search over distinct headings of a square. Each arc fits the
+    # pixel translation of the projected shape in one small linear solve.
+    yaws = np.arange(-15, 15) * np.pi / 60
+    poses = Rotation.from_euler("z", yaws[:, None]).as_matrix()
+    xyz = locator.corners @ poses.transpose(0, 2, 1) + [*seed, 0.]
+    uv = locator._project(xyz.reshape(-1, 3), k, ex).reshape(len(yaws), 8, 2)
+    support = (uv @ directions.T).max(1)
+    arcs = np.stack([np.roll(np.arange(64) < 29, j) for j in range(0, 64, 2)])
+    arcs = arcs[(arcs @ visible) > 12]
+    bases = np.linalg.pinv(arcs[:, :, None] * directions[None])
+    shifts = (observed - support) @ bases.transpose(0, 2, 1)
+
+    def loss(error):
+        # Missing pixels may only shorten the support on the hidden side.
+        robust = error / np.sqrt(1 + (error/1.5)**2)
+        return np.where((error < 0) | (visible > .53), error, robust)
+
+    def project(x):
+        corners = Rotation.from_euler("z", x[2]).apply(locator.corners)
+        return locator._project(corners + [*x[:2], 0], k, ex)
+
+    def residual(x):
+        return (project(x) @ directions.T).max(0) - observed
+
+    errors = (support - observed)[None] + shifts @ directions.T
+    costs = np.mean(loss(errors)**2, axis=-1)
+    origin = locator._project(np.array([[*seed, CUBE_HALF]]), k, ex)[0]
+    starts, fits = [], []
+    for index in np.argsort(costs.ravel()):
+        i, j = np.unravel_index(index, costs.shape)
+        shift, angle = shifts[i, j], yaws[j]
+        if any(np.linalg.norm(shift-a) < 2 and abs((angle-b+np.pi/4) % (np.pi/2)-np.pi/4) < .15
+               for a, b in starts):
+            continue
+        starts.append((shift, angle))
+        ray = locator.pixel_to_world_ray @ [*(origin + shift), 1]
+        if ray[2] >= -1e-6:
+            continue
+        xyz = locator.camera_origin + (CUBE_HALF - locator.camera_origin[2]) / ray[2] * ray
+        fit = least_squares(lambda x: loss(residual(x)), np.r_[xyz[:2], angle], max_nfev=35)
+        if fit.success:
+            fits.append(fit)
+        if len(starts) >= 4:
+            break
+    if not fits:
+        return None
+    best = min(fits, key=lambda f: f.cost)
+    x = best.x
+    err = residual(x)
+    if (np.mean(best.fun**2) > 1.35 or np.mean(abs(err) < 1.5) < .5
+            or not .15 <= x[0] <= .314 or abs(x[1]) > .083
+            or np.linalg.norm(x[:2] - seed) > .019):
+        return None
+    hull = ConvexHull(project(x))
+    planes = hull.equations
+    margin = (pixels @ planes[:, :2].T + planes[:, 2]).max(1)
+    if np.mean(margin <= .75) < .97 or len(pixels) < .45 * hull.volume:
+        return None
+    # Require two independently constrained directions on the visible arc.
+    normals = directions[(visible > .25) & (abs(err) < 1.5)]
+    if len(normals) < 17 or np.linalg.eigvalsh(normals.T @ normals / len(normals))[0] < .12:
+        return None
+    return x[:2], (x[2]+np.pi/4) % (np.pi/2) - np.pi/4

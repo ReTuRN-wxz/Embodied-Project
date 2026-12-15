@@ -45,6 +45,7 @@ class Tape:
                            wrist_from_tip=policy.wrist_from_tip,
                            lower=policy.lower, upper=policy.upper,
                            rigid_tracking=policy.rigid_tracking,
+                           occlusion_tracking=policy.occlusion_tracking,
                            cross_view=policy.cross_view_calibration, rescan_home=policy.rescan_home)
 
     def observe(self, obs):

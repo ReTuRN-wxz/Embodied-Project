@@ -226,3 +226,24 @@ for spec in "52165 2" "51065 0"; do
         "runs/full-$1.mp4" --bias "$2" --condition "旋转方块   /   JPEG 70   /   关节量化   /   完整撤爪"
 done
 ```
+
+## Passive view
+
+Use the revision adding [occluded.csv](occluded.csv) for [the 600 matched
+no-survey scenes](../2026-12-16-stack-occlusion.md). The `recovered`
+suite uses the 300 development starts from the earlier jitter test.
+
+```bash
+export PYTHONPATH=.
+bash worklog/stack-rigid/run_retreat.sh occluded runs/occluded
+bash worklog/stack-rigid/run_retreat.sh recovered runs/recovered
+python worklog/stack-rigid/stability.py occluded
+python worklog/stack-rigid/stability.py recovered
+```
+
+Both sides disable the simulated HOME survey. The comparator has rigid
+tracking and cross-view correction enabled. The updated method can fit a
+partly covered silhouette from its visible edges. This behavior applies
+only with the recorded Stack profile, rigid tracking, cross-view and
+`--no-rescan-home`. Use `--no-occlusion-tracking` for the comparator.
+The real console does not assume this simulated starting geometry.

@@ -12,6 +12,8 @@ from paired import RESULT, check_positions, check_run, verify_wrist
 SUITES = {
     "retreat": (("long",), [51000, 52000, 53000], 200),
     "jitter": (("single", "clear"), [61000, 62000, 63000], 100),
+    "occluded": (("prior", "improved"), [71000, 72000, 73000], 200),
+    "recovered": (("recovered",), [61000, 62000, 63000], 100),
 }
 
 
@@ -44,14 +46,16 @@ def verify_attempt(row, jitter):
 
 def collect(d, suite):
     names, starts, count = SUITES[suite]
-    jitter = suite == "jitter"
+    jitter = suite != "retreat"
     ref = None
     for start, displacement in zip(starts, [0, 2, -2], strict=True):
         bias = 0 if jitter else displacement
         previous = None
         for name in names:
-            run = check_run(d / f"{name}{start}/metrics.json", start, count, bias, True,
-                            rescan=name != "single")
+            rescan = name in ("long", "clear")
+            run = check_run(d / f"{name}{start}/metrics.json", start, count, bias, True, rescan=rescan)
+            if "occlusion_tracking" in run:
+                assert run["occlusion_tracking"] is (name in ("improved", "recovered"))
             verify_wrist(run["front_calibration"], True, bias/2)
             shared = [run[k] for k in ("config", "urdf_sha256", "versions", "joint_order")]
             if ref is None:
@@ -62,7 +66,7 @@ def collect(d, suite):
                 if previous is not None:
                     for key in ("seed", "initial_red_position_m", "initial_green_position_m", "jitter"):
                         assert row[key] == previous[i][key], (row["seed"], key)
-                assert not (name == "single" and row["survey"])
+                assert rescan or not row["survey"]
                 yield dict(seed=row["seed"], mode=name, survey=int(row["survey"]),
                            reseat=int(row["reseat"]), first=row["first"] or 0,
                            first_mm="" if row["first"] is None else round(row["first_mm"], 4),
@@ -103,7 +107,14 @@ def summarize(rows, suite):
             old = np.array([r["after"] == "success" for r in same_seed])
             different = sum(a["after_mm"] != b["first_mm"] for a, b in zip(same_seed, part, strict=True))
             print("changes vs early-stop runs", sum(old != ok), "different first errors at 0.0001 mm", different)
-    if suite == "jitter":
+    if suite == "recovered":
+        with (RESULT / "jitter.csv").open(newline="") as stream:
+            earlier = [r for r in csv.DictReader(stream) if r["mode"] == "single"]
+        assert [r["seed"] for r in earlier] == [r["seed"] for r in rows]
+        a = np.array([r["outcome"] == "success" for r in earlier])
+        b = successes["recovered"]
+        print("vs no survey, gains", (~a & b).sum(), "regressions", (a & ~b).sum())
+    if suite in ("jitter", "occluded"):
         a, b = successes.values()
         print("same-start gains", (~a & b).sum(), "regressions", (a & ~b).sum())
 

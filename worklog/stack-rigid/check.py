@@ -12,7 +12,7 @@ from track1.front_cube import FrontCubeLocator
 from track1.front_policy import CameraStack
 from track1.stack_tracking import (
     green_pose, reproject_center, retry_wrist, rotated_support, seating_shift,
-    silhouette_overlap, temporary_resistance, transfer_target, wrist_center,
+    silhouette_overlap, temporary_resistance, transfer_target, visible_pose, wrist_center,
 )
 
 
@@ -79,6 +79,45 @@ def pickup():
         center = retry_wrist(locator, rgb, k, ex, xy + [.002, -.002], 0.)
         assert center is not None and np.linalg.norm(center-xy) < .00025
     assert retry_wrist(locator, np.zeros_like(rgb), k, ex, xy, 0.) is None
+
+
+def occluded():
+    # Looking straight down gives a known wrist occlusion direction.
+    k = np.array([[330., 0., 320.], [0., 330., 240.], [0., 0., 1.]])
+    ex = np.array([[0., 1., 0., 0.], [1., 0., 0., -.23], [0., 0., -1., .39]])
+    loc = FrontCubeLocator(k, ex)
+    tip = np.eye(4)
+    tip[:3, 3] = [.23, -.055, .15]
+    policy = SimpleNamespace(locator=loc, _tip_transform=lambda q: tip, wrist_from_tip=np.eye(3, 4))
+    pose = np.eye(4)
+    pose[:3, 3] = [.23, 0., CUBE_HALF]
+    xy = pose[:2, 3]
+    joints = np.zeros(6)
+    for color, rgb in (("red", [220, 35, 35]), ("green", [20, 200, 30])):
+        for yaw in [-.70, -.50, -.26, 0., .29, .47, .76]:
+            pose[:3, :3] = Rotation.from_euler("z", yaw).as_matrix()
+            image = frame(loc, pose, rgb)
+            left = np.where(image[:, :, 1])[1].min()
+            for gap in (5, 9):
+                image[:, :left+gap] = 0
+                seed = loc.locate(image, color, max_residual_px=10)
+                assert np.linalg.norm(seed-xy) > .002
+                estimate = visible_pose(policy, image, joints, color, seed)
+                assert estimate is not None
+                assert np.linalg.norm(estimate[0]-xy) < .0005
+                assert abs(estimate[1]-yaw) < .025
+        # Unknown direction, low wrist, and a large uncalibrated projection.
+        for y, z in ((.001, .15), (-.055, .064), (-.20, .15)):
+            tip[1:3, 3] = [y, z]
+            assert visible_pose(policy, image, joints, color, seed) is None
+        tip[1:3, 3] = [-.055, .15]
+        assert visible_pose(policy, image, joints, color, None) is None
+        image[:, :left+20] = 0
+        assert visible_pose(policy, image, joints, color, seed) is None
+        assert visible_pose(policy, np.zeros_like(image), joints, color, seed) is None
+
+    from track1.stack_v2 import ConsoleStack
+    assert not ConsoleStack.occlusion_tracking and not ConsoleStack.rescan_home
 
 
 def tracking():
@@ -248,7 +287,8 @@ def contact():
 if __name__ == "__main__":
     support()
     pickup()
+    occluded()
     tracking()
     transfer()
     contact()
-    print("Passed support, compression, pickup, clipped wrist, slip, transfer, contact and IK fallback.")
+    print("Passed support, compression, occlusion, pickup, clipped wrist, slip, transfer, contact and IK fallback.")

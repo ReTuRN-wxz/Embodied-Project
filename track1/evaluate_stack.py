@@ -87,6 +87,8 @@ def main():
                         help="Move aside once if the simulated home pose occludes the red cube")
     parser.add_argument("--rigid-tracking", action=argparse.BooleanOptionalAction, default=None,
                         help="Keep grasp orientation and fit wrist translation. Default on for the Stack camera profile")
+    parser.add_argument("--occlusion-tracking", action=argparse.BooleanOptionalAction, default=None,
+                        help="Fit exposed cube edges if the simulated Stack wrist blocks the initial view")
     parser.add_argument("--gradual-release", action="store_true",
                         help="Stage the simulated jaw opening before retracting")
     parser.add_argument("--offset-mm", choices=(17,19,20,21,22,23,25), type=int,
@@ -120,6 +122,12 @@ def main():
         args.cross_view = args.front_rgb and args.front_profile == "stack"
     if args.cross_view and not args.front_rgb:
         parser.error("--cross-view requires --front-rgb")
+    passive = (args.front_profile == "stack" and args.rigid_tracking
+               and args.cross_view and not args.rescan_home)
+    if args.occlusion_tracking is None:
+        args.occlusion_tracking = passive
+    if args.occlusion_tracking and not passive:
+        parser.error("--occlusion-tracking needs the stack profile, rigid tracking, cross-view and --no-rescan-home")
     if len(set(args.seeds)) != len(args.seeds) or any(seed < 0 for seed in args.seeds):
         parser.error("Evaluation seeds must be unique nonnegative integers")
     if not set(args.render_seeds).issubset(args.seeds):
@@ -140,6 +148,7 @@ def main():
         controller.gradual_release = args.gradual_release
         controller.rescan_home = args.rescan_home
         controller.rigid_tracking = args.rigid_tracking
+        controller.occlusion_tracking = args.occlusion_tracking
         if args.offset_mm is not None:
             controller.pickup_offset_m = args.offset_mm / 1000
         if args.pickup_mm is not None:
@@ -168,6 +177,7 @@ def main():
         "gradual_release": args.gradual_release,
         "rescan_home": args.rescan_home,
         "rigid_tracking": args.rigid_tracking,
+        "occlusion_tracking": args.occlusion_tracking,
         "pickup_height_m": controller.pickup_height_m if args.front_rgb else None,
         "pickup_offset_m": controller.pickup_offset_m if args.front_rgb else None,
         "config": asdict(env.config),

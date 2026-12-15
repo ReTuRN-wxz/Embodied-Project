@@ -26,6 +26,7 @@ def check(folder, urdf):
     policy._tip_transform = kinematics._tip_transform
     policy.lower, policy.upper = bounds.T
     policy.rigid_tracking = cfg["rigid_tracking"]
+    policy.occlusion_tracking = cfg.get("occlusion_tracking", False)
     policy.rescan_home = cfg["rescan_home"]
     policy.cross_view_calibration = cfg["cross_view"]
     events = iter(enumerate(tape["events"]))
