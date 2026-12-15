@@ -52,6 +52,44 @@ eai/stack directory. The recording audit decodes the course videos locally.
 It checks the first action only. The synthetic wrist fixture it writes
 under runs/stack-rigid/offline must never be used for a live calibration.
 
+## Compression and encoder suites
+
+Use the revision adding [stress.csv](stress.csv) and [encoder.csv](encoder.csv)
+for the following comparison. No camera changes are required in production.
+Run the following at the repository root on a Linux SAPIEN machine.
+
+```bash
+export PYTHONPATH=.
+bash worklog/stack-rigid/run_pairs.sh confirm runs/nominal-recheck
+bash worklog/stack-rigid/run_stress.sh stress runs/stress-check
+bash worklog/stack-rigid/run_stress.sh encoder runs/encoder-check
+```
+
+To inspect the small tables locally without SAPIEN, use the following.
+
+```bash
+export PYTHONPATH=.
+python worklog/stack-rigid/stress_results.py ablation
+python worklog/stack-rigid/stress_results.py stress
+python worklog/stack-rigid/paired.py encoder
+```
+
+The [dated log](../2026-12-15-stack-robust.md) defines each condition
+and the dataset limitations. For the [development table](ablation.csv)
+the same starts were run under rotated, wristview, degraded and core.
+The core run adds only green fringe suppression to the degraded setup.
+Use STACK_CONDITION=rotated, wristview or degraded with stress.py, and
+STACK_BIAS_MM=2 or -2. For degraded set STACK_MOUNT_MM to half that
+value. The shell script wraps these options and the arm-only tick test.
+The CSV files use millimeters and include all failures. Read front_dx_mm
+and wrist_dx_mm as estimated x offsets with the opposite sign on y.
+
+The optional --runs flag on each validator checks raw initial poses,
+camera transforms, success thresholds and metric consistency. Use
+--output FILE for a new table. The original raw normal-view recheck
+used confirmbefore and robust as folder prefixes. Its paired.py robust
+output matches confirm.csv byte for byte at this revision.
+
 ## Videos
 
 Use the same seed and bias for both policies. The side camera is added to

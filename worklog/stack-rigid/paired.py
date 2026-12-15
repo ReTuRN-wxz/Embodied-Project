@@ -1,19 +1,52 @@
-"""Validate matched Stack evaluations. See README.md for the two frozen revisions."""
+"""Validate matched Stack evaluations. See README.md for each experiment."""
 import argparse
 import csv
 import json
 from pathlib import Path
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from track1.real_front import profile
 
 
 SUITES = {
-    "first": ("", (12000, 12300, 12600), 200),
-    "confirm": ("confirm", (21000, 22000, 23000), 300),
+    "first": (("before", "after"), (12000, 12300, 12600), 200),
+    "confirm": (("confirmbefore", "confirmafter"), (21000, 22000, 23000), 300),
+    "robust": (("confirmbefore", "robust"), (21000, 22000, 23000), 300),
+    "encoder": (("original", "tracked"), (32000, 33000, 34000), 100),
 }
 RESULT = Path(__file__).resolve().parent
+
+
+# Nominal camera and tip-link transform from the reference arm geometry.
+WRIST = np.column_stack([Rotation.from_euler("x", 25, degrees=True).as_matrix(),
+                         [.0079, .0217815, .0433988]])
+
+
+def verify_wrist(camera, rotated, mount):
+    f = 612. if rotated else 514.68164
+    np.testing.assert_allclose(camera["wrist_intrinsics"], [[f, 0, 320], [0, f, 240], [0, 0, 1]],
+                               rtol=0., atol=1e-4)
+    transform = WRIST.copy()
+    if rotated:
+        transform = Rotation.from_euler("yx", [12.6, -5.2], degrees=True).as_matrix() @ transform
+    transform[:, 3] -= transform[:, :2] @ np.array([mount, -mount]) / 1000.
+    np.testing.assert_allclose(camera["wrist_from_gripper"], transform, rtol=0., atol=1e-5)
+
+
+def check_positions(attempt):
+    """Regenerate the seeded planar centers independently of SAPIEN."""
+    rng = np.random.default_rng(attempt["seed"])
+    for _ in range(200):
+        red, green = rng.uniform([.172, -.061], [.292, .061], size=(2, 2))
+        if np.linalg.norm(red - green) >= .065:
+            break
+    else:
+        raise AssertionError("Invalid rotated reset")
+    for color, xy in (("red", red), ("green", green)):
+        np.testing.assert_allclose(attempt[f"initial_{color}_position_m"], [*xy, .015],
+                                   rtol=0., atol=1e-5)
 
 
 def check_run(path, start, count, bias, enabled):
@@ -51,13 +84,18 @@ def check_run(path, start, count, bias, enabled):
 
 
 def collect(folder, suite):
-    prefix, starts, count = SUITES[suite]
+    folders, starts, count = SUITES[suite]
     reference = None
     for start, bias in zip(starts, (0, 2, -2), strict=True):
-        runs = [check_run(folder / f"{prefix}{tag}{start}" / "metrics.json",
-                          start, count, bias, tag == "after") for tag in ("before", "after")]
+        runs = [check_run(folder / f"{prefix}{start}" / "metrics.json",
+                          start, count, bias, enabled)
+                for prefix, enabled in zip(folders, (False, True), strict=True)]
         assert runs[0]["front_calibration"] == runs[1]["front_calibration"]
         for run in runs:
+            if suite == "encoder":
+                verify_wrist(run["front_calibration"], True, bias/2)
+                for row in run["attempts"]:
+                    check_positions(row)
             common = [run[k] for k in ("config", "urdf_sha256", "versions", "joint_order")]
             if reference is None:
                 reference = common
@@ -96,7 +134,8 @@ if __name__ == "__main__":
     parser.add_argument("--runs", type=Path, help="Verify raw evaluator outputs and write a CSV")
     parser.add_argument("--output", type=Path, help="CSV path. Defaults to the file next to this script")
     args = parser.parse_args()
-    csv_path = args.output or RESULT / (args.suite + ".csv")
+    name = "confirm" if args.suite == "robust" and not args.runs else args.suite
+    csv_path = args.output or RESULT / (name + ".csv")
     if args.runs:
         pairs = list(collect(args.runs, args.suite))
         with csv_path.open("x", newline="") as stream:

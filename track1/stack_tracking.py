@@ -26,7 +26,7 @@ def silhouette_overlap(locator, rgb, color, xy, yaw):
     return min(1., inside / max(len(pixels) + hull.volume - inside, 1.))
 
 
-def green_pose(policy, rgb):
+def _green_fit(policy, rgb):
     """Return a planar support center and its silhouette agreement."""
     locator = policy.locator
     seed = locator.locate(rgb, "green", max_residual_px=10)
@@ -37,6 +37,72 @@ def green_pose(policy, rgb):
     if fit is not None and np.linalg.norm(fit[:2] - seed) < .009:
         return fit[:2], silhouette_overlap(locator, rgb, "green", fit[:2], fit[2])
     return seed, silhouette_overlap(locator, rgb, "green", seed, 0.)
+
+
+def green_pose(policy, rgb):
+    """Choose the support outline with better projected area agreement.
+
+    Chroma subsampling can tint a ring around the block. Estimate the ring
+    from this component's own color separation and discard weak pixels only
+    when the resulting projection better explains a nearby cube.
+    """
+    xy, score = _green_fit(policy, rgb)
+    if score >= .93:
+        return xy, score
+    pixels = policy.locator._colored_pixels(rgb, "green")
+    if pixels is None:
+        return xy, score
+    cols, rows = pixels.astype(int).T
+    colors = rgb[rows, cols].astype(np.int16)
+    chroma = colors[:, 1] - np.maximum(colors[:, 0], colors[:, 2])
+    weak = chroma < .5 * np.median(chroma)
+    if np.count_nonzero(weak) < 8:
+        return xy, score
+    cleaned = rgb.copy()
+    cleaned[rows[weak], cols[weak]] = 0
+    center, quality = _green_fit(policy, cleaned)
+    if quality > score and (xy is None or np.linalg.norm(center - xy) < .006):
+        return center, quality
+    return xy, score
+
+
+def reproject_center(old, new, xy):
+    """Reproject a previously accepted center after a principal point update."""
+    pixel = old._project(np.array([[*xy, CUBE_HALF]]), old.intrinsics, old.world_to_camera)[0]
+    ray = new.pixel_to_world_ray @ [*pixel, 1.]
+    if ray[2] >= -1e-6:
+        return None
+    point = new.camera_origin + (CUBE_HALF - new.camera_origin[2]) / ray[2] * ray
+    if not np.isfinite(point).all() or np.linalg.norm(point[:2] - xy) > .012:
+        return None
+    return point[:2]
+
+
+def retry_wrist(locator, rgb, intrinsics, extrinsics, prior, yaw):
+    """Retry a rejected tabletop center with a small heading uncertainty.
+
+    A sub-two-degree angle too small to resolve in front RGB can move wrist
+    edges by several pixels. Only a broad, consistent wrist outline may vote.
+    The same two-view calibration, descent and replan bounds still apply.
+    """
+    pixels = _edges(locator, rgb, "red")
+    if pixels is None or len(pixels) < 80 or min(np.ptp(pixels, axis=0)) < 60:
+        return None
+
+    def errors(delta):
+        corners = Rotation.from_euler("z", yaw + delta[2]).apply(locator.corners)
+        xy = prior + delta[:2] / 1000
+        uv = locator._project(corners + [*xy, 0], intrinsics, extrinsics)
+        planes = ConvexHull(uv).equations
+        distance = (pixels @ planes[:, :2].T + planes[:, 2]).max(axis=1) + .45
+        return np.r_[distance, delta[:2] * .5, delta[2] * 10]
+
+    bounds = np.array([10., 10., .07])
+    fit = least_squares(errors, np.zeros(3), bounds=(-bounds, bounds), loss="soft_l1",
+                        x_scale="jac", max_nfev=35)
+    if not fit.success or abs(fit.x[2]) > .065 or np.percentile(abs(fit.fun[:-3]), 80) > 2.:
+        return None
+    return prior + fit.x[:2] / 1000
 
 
 def wrist_center(locator, image, intrinsics, wrist_from_tip, prior):

@@ -5,7 +5,7 @@ from scipy.spatial.transform import Rotation
 
 from track1.front_cube import FrontCubeLocator
 from track1.stack_inspection import fit_observed_cube, inspect_stack
-from track1.stack_tracking import green_pose, silhouette_overlap, wrist_center
+from track1.stack_tracking import green_pose, reproject_center, retry_wrist, silhouette_overlap, wrist_center
 from track1.arm_spec import CUBE_HALF, HOME
 from track1.scripted_lift import ArmPlanner, Waypoint
 
@@ -150,6 +150,9 @@ class CameraStack(FrontPolicy):
             reading["image"]["wrist"], self.wrist_intrinsics,
             self.wrist_from_tip @ np.linalg.inv(tip), prior, yaw,
         )
+        if self.rigid_tracking and wrist is None:
+            wrist = retry_wrist(self.locator, reading["image"]["wrist"], self.wrist_intrinsics,
+                                self.wrist_from_tip @ np.linalg.inv(tip), prior, yaw)
         front = self.locator.tabletop_red_center(
             reading["image"]["front"], self.locator.intrinsics,
             self.locator.world_to_camera, prior, yaw,
@@ -288,11 +291,20 @@ class CameraStack(FrontPolicy):
             green = self.locator.locate(image, "green", max_residual_px=10)
         self.pickup_xy = red.tolist()
         self.goal_xy = None if green is None else green.tolist()
+        original_camera = self.locator
         result = yield from self._guarded_pickup(observe, red, yaw)
         if np.any(self.front_shift_px):
             # Reproject the original green outline with the corrected camera.
             if self.rigid_tracking:
-                green, quality = self._green_pose(image)
+                updated, score = self._green_pose(image)
+                # The pixels and the table are unchanged. If the yaw solver
+                # loses a previously clear green outline, reproject its center
+                # instead of replacing it with a truncated box.
+                if score < .80 and quality >= .90:
+                    projected = reproject_center(original_camera, self.locator, green)
+                    if projected is not None:
+                        updated, score = projected, quality
+                green, quality = updated, score
             else:
                 green = self.locator.locate(image, "green", max_residual_px=10)
         if result is None:

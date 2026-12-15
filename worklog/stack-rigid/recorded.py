@@ -14,6 +14,7 @@ from scipy import ndimage
 from track1.arm_spec import COURSE_URDF, CUBE_HALF, JOINT_NAMES
 from track1.real_front import profile
 from track1.stack_demos import episodes, stages
+from geometry_audit import cross_validate
 
 
 def images(root, recordings, view):
@@ -87,7 +88,8 @@ def audit(args):
     # action, before the controller has consumed any wrist observation.
     folder = root / "runs/stack-rigid/offline"
     folder.mkdir(parents=True, exist_ok=True)
-    config = dict(profile("stack"), recorded_view="stack", wrist_from_tip=np.eye(3,4).tolist(),
+    config = dict(profile("stack"), recorded_view="stack", offline_only=True,
+                  wrist_from_tip=np.eye(3,4).tolist(),
                   wrist_K=[[515,0,320],[0,515,240],[0,0,1]])
     configs = []
     for enabled in (False, True):
@@ -97,6 +99,7 @@ def audit(args):
     adapter = PolicyFileAdapter(root / "stack_v2_policy.py")
     rejected = [[], []]
     errors = []
+    anchors = {}
     for i, _, rgb in images(args.data, recordings, "front"):
         _, q, events = recordings[i]
         for k, camera in enumerate(configs):
@@ -124,6 +127,11 @@ def audit(args):
                 nominal = tip @ [-p.pickup_offset_m, 0, p.pickup_height_m - CUBE_HALF, 1]
                 delta = nominal[:3] - np.r_[p.pickup_xy, CUBE_HALF]
                 errors.append(delta * 1000)
+                # Use temporally matched frames six ticks inside the two events.
+                pair = q[[events["close"]+6, events["release"]-6]]
+                measured = normalized_to_degrees(pair, scale)[:, :5].astype(float)
+                centers = [[*p.pickup_xy, CUBE_HALF], [*p.goal_xy, 3*CUBE_HALF]]
+                anchors[i] = (measured, centers)
     wrist = {}
     for i, label, image in images(args.data, recordings, "wrist"):
         wrist.setdefault(i, {})[label] = wrist_outline(image)
@@ -137,6 +145,7 @@ def audit(args):
                   nominal_grasp_comparisons=len(errors),
                   nominal_grasp_median_delta_mm=np.median(errors, 0).round(3).tolist(),
                   nominal_grasp_median_distance_mm=round(float(np.median(np.linalg.norm(errors, axis=1))),3))
+    report["geometry_proxy"] = cross_validate(adapter.policy.controller, anchors, wrist)
     print(json.dumps(report, indent=2))
 
 

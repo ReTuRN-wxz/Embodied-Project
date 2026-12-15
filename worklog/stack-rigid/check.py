@@ -1,14 +1,18 @@
 """Deterministic Stack tracking checks. No renderer, robot or course data required."""
 from types import SimpleNamespace
+from io import BytesIO
 
 import numpy as np
+from PIL import Image
 from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
 from track1.arm_spec import CUBE_HALF
 from track1.front_cube import FrontCubeLocator
 from track1.front_policy import CameraStack
-from track1.stack_tracking import green_pose, silhouette_overlap, wrist_center
+from track1.stack_tracking import (
+    green_pose, reproject_center, retry_wrist, silhouette_overlap, wrist_center,
+)
 
 
 def frame(locator, pose, color):
@@ -40,7 +44,40 @@ def support():
         masked[:int(np.median(np.where(masked[:, :, 1])[0])), :] = 0
         assert silhouette_overlap(loc, masked, "green", xy, yaw) < .70
         assert green_pose(p, masked)[1] < .8
+        payload = BytesIO()
+        Image.fromarray(image).save(payload, format="JPEG", quality=70)
+        payload.seek(0)
+        with Image.open(payload) as decoded:
+            compressed = np.array(decoded)
+        before = compressed.copy()
+        xy, score = green_pose(p, compressed)
+        assert score >= .80 and np.linalg.norm(xy-pose[:2, 3]) < .001
+        np.testing.assert_array_equal(before, compressed)
     assert green_pose(p, np.zeros_like(image)) == (None, 0.)
+    shifted = k.copy()
+    shifted[:2, 2] += [1.8, -1.7]
+    corrected = FrontCubeLocator(shifted, ex)
+    center = reproject_center(loc, corrected, xy)
+    prior = loc._project(np.array([[*xy, .015]]), k, ex)
+    actual = loc._project(np.array([[*center, .015]]), shifted, ex)
+    np.testing.assert_allclose(prior, actual)
+    shifted[:2, 2] += 30
+    assert reproject_center(loc, FrontCubeLocator(shifted, ex), xy) is None
+
+
+def pickup():
+    k = np.array([[612., 0., 320.], [0., 612., 240.], [0., 0., 1.]])
+    ex = np.array([[1., 0, 0, -.21], [0, -1., 0, .03], [0, 0, -1., .12]])
+    locator = FrontCubeLocator(k, ex)
+    pose = np.eye(4)
+    pose[:3, 3] = [.215, .025, .015]
+    xy = pose[:2, 3]
+    for delta in [-.031, .029]:
+        pose[:3, :3] = Rotation.from_euler("z", delta).as_matrix()
+        rgb = frame(locator, pose, [220, 35, 35])
+        center = retry_wrist(locator, rgb, k, ex, xy + [.002, -.002], 0.)
+        assert center is not None and np.linalg.norm(center-xy) < .00025
+    assert retry_wrist(locator, np.zeros_like(rgb), k, ex, xy, 0.) is None
 
 
 def tracking():
@@ -97,5 +134,6 @@ def tracking():
 
 if __name__ == "__main__":
     support()
+    pickup()
     tracking()
-    print("Passed rotated support, occlusion, wrist clipping, translation and FK fallback checks.")
+    print("Passed support, compression, reprojection, pickup yaw, clipped wrist and bounded slip checks.")
