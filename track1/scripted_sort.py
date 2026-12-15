@@ -2,9 +2,8 @@
 
 import numpy as np
 
-from track1.lift import CUBE_HALF, HOME
+from track1.arm_spec import CUBE_HALF, HOME
 from track1.scripted_lift import ScriptedLift, Waypoint
-from track1.sort import SORT_TARGETS
 
 
 class ScriptedSort(ScriptedLift):
@@ -76,6 +75,7 @@ class ScriptedSort(ScriptedLift):
         yield Waypoint("retreat", np.r_[carry, 0.65], 45)
 
     def phases(self, env):
+        from track1.sort import SORT_TARGETS
         for color in ("red", "green"):
             side = SORT_TARGETS[color]
             for waypoint in self._arm_phases(env, color, side):

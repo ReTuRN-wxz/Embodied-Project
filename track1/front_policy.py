@@ -469,6 +469,9 @@ class CameraSort(FrontPolicy):
         self.centers = centers
         self.slices = {"left": slice(0, 6), "right": slice(6, 12)}
 
+    def _sort_grip(self, joints):
+        return joints[5] >= 0.05
+
     def _phases(self, observe, color, side, xy):
         origin = self.origins[side]
         arm_slice = self.slices[side]
@@ -478,7 +481,7 @@ class CameraSort(FrontPolicy):
             return
         yield from pickup
         joints = observe()["state"]["arm"][arm_slice]
-        if joints[5] < 0.05:
+        if not self._sort_grip(joints):
             return
         tip = self._tip(joints, origin)
         offset = self._grasp_offset(xy, tip)
@@ -493,7 +496,7 @@ class CameraSort(FrontPolicy):
             yield Waypoint("lift", np.r_[lift, 0.0], 29)
             reading = observe()
             joints = reading["state"]["arm"][arm_slice]
-            if joints[5] < 0.05:
+            if not self._sort_grip(joints):
                 return
             tip = self._tip(joints, origin)
             offset = self._refine(reading, color, tip, offset)
@@ -504,7 +507,7 @@ class CameraSort(FrontPolicy):
         yield Waypoint("carry", np.r_[carry, 0.0], 75)
         reading = observe()
         joints = reading["state"]["arm"][arm_slice]
-        if joints[5] < 0.05:
+        if not self._sort_grip(joints):
             return
         tip = self._tip(joints, origin)
         offset = self._refine(reading, color, tip, offset)
