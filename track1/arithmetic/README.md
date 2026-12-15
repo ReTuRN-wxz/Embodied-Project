@@ -4,6 +4,22 @@
 
 [Task definition, demo walkthrough and results](../../worklog/2026-12-15-digits.md)
 
+The [follow-up evaluation](../../worklog/2026-12-15-flow.md) tests shorter
+transitions, repeated wrist readings during one grasp and recovery from a
+blocked search. For a new run, use `--method flow` in the session command
+below and change the output directory. The short video exporter supports
+the original `digits` recording and the `flow` replay below.
+Check `python -m track1.arithmetic.check_flow`
+and the [hardware limitations](SIM2REAL.md) before adapting the new policy.
+
+For the new recovery demo with SAID, GOAT and VIEW, run from the project root.
+
+```powershell
+$py = ".venv/Scripts/python.exe"
+& $py -B -m track1.arithmetic.session --method flow --layout loose --seeds 3286 --schedule worklog/2026-12-15-unseen-seeds.csv --probes 40 --audit --render --out runs/arithmetic/replay-flow
+& $py -B -m track1.arithmetic.short_demo runs/arithmetic/replay-flow
+```
+
 The current task is to answer three consecutive four-letter words on a
 single free drop of all 26 blocks. Each reply is the four reverse digits
 in word order. The robot learns pairs during the episode and can reuse a

@@ -36,6 +36,52 @@ the four digits as a string. Repeated digits are legal.
   frames. Hardware inference and command latency are absent from the
   simulated time metric.
 
+### Integration checks for the new search controller
+
+The `flow` variant is a simulation experiment. Reproduce the older
+`digits` run before changing the base, scene or exposure models. The
+[comparison record](../../worklog/2026-12-15-flow.md) separates development
+trials, previously seen scenes and the new test set. Keep the unmodified
+controller available as a reference. All joint poses and clearances below
+describe the simulated robot only.
+
+| Change | What the simulator assumes | What to verify on recorded rig data |
+| --- | --- | --- |
+| [Shorter transition](compact.py) | Shoulder pans of ±0.56 rad leave a clear overhead image. A wrist survey leaves the pile unchanged. A sampled tip and wrist check lets some moves start directly from the survey pose. | Compare the free-space masks and face detections at the original and shorter retreat poses. Check the measured approach path, all arm links and camera housings, including tracking error, against the table, pile and other arm. The eleven sampled configurations give no whole-arm collision guarantee. |
+| [Second look](recheck.py) | The holding arm keeps the cube still. Two small observer roll changes give independent enough views to confirm a reading. The controller limits extra images to 18 per pile. | Record the two camera timestamps and both measured poses alongside each image. Check for stale frames, motion blur, finger occlusion and slip. Rotating the wrist twice can preserve the same systematic mistake. Measure wrong accepted pairs as well as abstentions, especially for near-symmetric print. |
+| [Late recovery](flow.py) | The near strip lies 30 mm above the table and both wrist models project onto that plane. The front and transformed wrist images can be joined. A free route in RGB may allow another grip or a short push. | Check reprojection at the seam using marked locations. Tilted and stacked blocks violate the plane model. Verify unseen obstacles and landing clearance independently. Keep contact recovery disabled on hardware until contact, speed, force, release and stop handling have been validated by the hardware team. |
+
+Suggested integration order
+
+1. Replay synchronized observations with command output disconnected.
+   Use `digits` for the original planner and `retry` for the experimental
+   face association and retry logic with the original return policy.
+   The `compact`, `recheck` and `flow` variants then add transitions,
+   in-hand rechecks and late recovery cumulatively. All inherit earlier
+   manipulation primitives including pushes. None is a hardware adapter.
+2. For each candidate action, record its planned and measured duration,
+   maximum joint error, both camera timestamps, holding side, approach,
+   observed print and any unexpected contact. Save the original RGB images.
+   The `direct` event's `bypassed_ticks` is an interpolation estimate against
+   the compact return pose. It is not a measured wall-clock saving.
+3. Keep success tied to the exact pair history and answers. Include grasp
+   misses, unreadable faces and invalid starts in reporting. Compare the
+   whole sequence clock with and without inference, communication and settling.
+   The rate limits and fixed holds in simulation do not measure motor torque,
+   compliance, latency, driver behavior or real contact conditions.
+
+The two 120-pile simulation comparisons at 36c323a give specific cases
+for a transfer test. Extra in-hand reads interpreted the Z reverse as
+6 on three of the 15 occasions when they accepted a pair for Z. The
+ambiguous letter angle can persist while the observer takes both new
+images. Before transferring this decision, record a second view of the
+letter itself and require independent evidence for its orientation.
+If the print or mounting cannot supply this evidence, leave the digit
+unresolved. The separate wrist surveys also misassociated F, Q and O.
+Include these plus confusing neighbors in the recorded test set. Preserve
+all incorrect distractor reads in the logs even if the requested digits
+are correct.
+
 ## Handoff for the earlier arithmetic controller
 
 Use [Access](access.py) at 44b8b22 and the [replay command](README.md#start-here-for-the-free-drop-task). Check the [held-out run record](../../worklog/2026-12-15-access.md) before quoting a result. The benchmark uses loose drops and digital output. Access inherits Persistent, Retrieval, Tracked, Selective, Adaptive, Fusion and Active. The extra boundary scan, low sweep, shorter Tempo holds and Parallax votes are separate experiments.

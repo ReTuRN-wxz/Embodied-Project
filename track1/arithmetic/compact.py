@@ -40,10 +40,13 @@ class Compact(Retry):
     Surveying doesn't change the pile. Keep the last unobscured front image
     until a manipulation, a fresh observation, or a push requires a retreat.
     """
+    short_transits = True
+
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
         # self.command remains the actual initial target from the runner.
-        self.park = ready_pose(self.park)
+        if self.short_transits:
+            self.park = ready_pose(self.park)
         self.in_survey = False
         self.deferred = False
 
@@ -69,6 +72,8 @@ class Compact(Retry):
         return super().execute(p,way)
 
     def travel(self,src,dst,n,settle):
+        if not self.short_transits:
+            return super().travel(src,dst,n,settle)
         if self.in_survey and np.array_equal(dst,self.park):
             self.deferred = True
             return

@@ -196,3 +196,8 @@ class Flow(Recheck,Border):
         self.event("decision",missing=sorted(missing),chosen=p.log(),
                    alternatives={},faces=len(self.faces),targets=[])
         return p,way
+
+
+class Parked(Flow):
+    """Same search as Flow, retaining the original transit and return behavior."""
+    short_transits = False

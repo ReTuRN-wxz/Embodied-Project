@@ -6,7 +6,7 @@ import numpy as np
 from .bench import LEFT_PARK
 from track1.spell import PARK
 from .compact import Compact, clear_transit, ready_pose
-from .flow import Flow, corridor
+from .flow import Flow, Parked, corridor
 from .recheck import Recheck, offset_view
 from .session import SEARCH
 
@@ -42,6 +42,12 @@ def test_motion():
         tip[2,3] = 0.
         c.travel(ready,home*.75,70,20)
         assert not c.deferred and travel.call_count==3
+    control = Parked.__new__(Parked)
+    control.in_survey,control.park = True,home
+    with patch("track1.arithmetic.adaptive.Adaptive.travel") as travel:
+        control.travel(ready,home,70,20)
+        travel.assert_called_once_with(ready,home,70,20)
+    assert SEARCH["parked"] is Parked
 
 
 def test_read():
