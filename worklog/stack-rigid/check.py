@@ -11,8 +11,8 @@ from track1.arm_spec import CUBE_HALF
 from track1.front_cube import FrontCubeLocator
 from track1.front_policy import CameraStack
 from track1.stack_tracking import (
-    green_pose, reproject_center, retry_wrist, seating_shift, silhouette_overlap,
-    transfer_target, wrist_center,
+    green_pose, reproject_center, retry_wrist, rotated_support, seating_shift,
+    silhouette_overlap, temporary_resistance, transfer_target, wrist_center,
 )
 
 
@@ -114,8 +114,10 @@ def tracking():
     tip[:3, :3] = Rotation.from_euler("y", -.2).as_matrix()
     tip[:3, 3] = [.18, -.03, .12]
     held = policy._read_held({"image": {"wrist": blank}}, tip, prior)
+    assert not policy._held_visible
     np.testing.assert_allclose(held, tip @ prior)
     held = policy._read_held({"image": {"wrist": image}}, tip, prior)
+    assert policy._held_visible
     np.testing.assert_allclose(held[:3, :3], (tip @ prior)[:3, :3])
     assert np.linalg.norm((held - tip @ pose)[:3, 3]) < .00025
 
@@ -183,9 +185,70 @@ def transfer():
     np.testing.assert_allclose(seating_shift(np.array([-.5, 0]), radial, .001), [-.002, 0.])
 
 
+def contact():
+    free = [0., .0002, .00025, .0003]
+    assert temporary_resistance(3, .00075, .00053, free)
+    assert not temporary_resistance(0, .00075, .00053, free)
+    assert not temporary_resistance(3, .00075, .00071, free)
+    assert not temporary_resistance(3, .00110, .00053, free)
+
+    k = np.array([[612., 0., 320.], [0., 612., 240.], [0., 0., 1.]])
+    ex = np.array([[1., 0, 0, -.21], [0, -1., 0, .03], [0, 0, -1., .12]])
+    loc = FrontCubeLocator(k, ex)
+    pose = np.eye(4)
+    pose[:3, :3] = Rotation.from_euler("z", -.21).as_matrix()
+    pose[:3, 3] = [.215, .025, .015]
+    frame_rgb = frame(loc, pose, [25, 200, 30])
+    actual = pose[:2, 3]
+    goal = actual + [.0018, -.0011]
+    observed = rotated_support(loc, frame_rgb, k, ex, goal)
+    np.testing.assert_allclose(observed, actual, atol=.0002)
+    bad = goal + [.007, 0.]
+    np.testing.assert_array_equal(rotated_support(loc, frame_rgb, k, ex, bad), bad)
+    for missing in (np.zeros_like(frame_rgb), frame_rgb.copy()):
+        missing[:, 300:] = 0
+        np.testing.assert_array_equal(rotated_support(loc, missing, k, ex, goal), goal)
+
+    # A correction outside IK reach must leave the original goal intact.
+    policy = object.__new__(CameraStack)
+    policy.locator, policy.wrist_intrinsics, policy.wrist_from_tip = loc, k, ex
+    policy.rigid_tracking = policy.cross_view_calibration = policy._held_visible = True
+    policy._tip = lambda *_: np.eye(4)
+    reading = {"image": {"wrist": frame_rgb}, "state": {"right_arm": np.ones(6)}}
+    # The center of the held red block is independent of the green image.
+    red = pose.copy()
+    red[0, 3] -= .004
+    policy._read_held = lambda *_: red
+    for flipped, visible, feasible, attempts in (
+        (False, True, True, 1), (True, False, True, 1),
+        (True, True, True, 1), (True, True, False, 2),
+    ):
+        policy._held_visible = visible
+        axis = np.array([-1., 0.] if flipped else [1., 0.])
+        targets = []
+
+        def solve(proposed, height, angles):
+            targets.append(proposed.copy())
+            return angles, .002 if not feasible and len(targets) == 1 else 0.
+
+        reference = np.eye(4)
+        policy._vertical_target = solve
+        path = policy._align_for_seat(lambda: reading, reference, np.zeros(5),
+                                      np.eye(4), goal, False, axis)
+        assert [step.phase for step in path] == ["align_above"]
+        assert len(targets) == attempts
+        expected = goal + (observed-goal)/3 if flipped and visible and feasible else goal
+        np.testing.assert_allclose(policy.last_alignment["goal"], expected)
+        if not flipped:
+            original = reference.copy()
+        if attempts == 2:
+            np.testing.assert_allclose(reference, original)
+
+
 if __name__ == "__main__":
     support()
     pickup()
     tracking()
     transfer()
-    print("Passed support, compression, reprojection, pickup yaw, clipped wrist, slip, transfer and seating checks.")
+    contact()
+    print("Passed support, compression, pickup, clipped wrist, slip, transfer, contact and IK fallback.")

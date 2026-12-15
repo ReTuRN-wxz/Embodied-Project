@@ -6,8 +6,8 @@ from scipy.spatial.transform import Rotation
 from track1.front_cube import FrontCubeLocator
 from track1.stack_inspection import fit_observed_cube, inspect_stack
 from track1.stack_tracking import (
-    green_pose, reproject_center, retry_wrist, seating_shift, silhouette_overlap,
-    transfer_target, wrist_center,
+    green_pose, reproject_center, retry_wrist, rotated_support, seating_shift,
+    silhouette_overlap, temporary_resistance, transfer_target, wrist_center,
 )
 from track1.arm_spec import CUBE_HALF, HOME
 from track1.scripted_lift import ArmPlanner, Waypoint
@@ -86,6 +86,7 @@ class CameraStack(FrontPolicy):
         if self.rigid_tracking:
             measured = wrist_center(self.locator, reading["image"]["wrist"],
                                     self.wrist_intrinsics, self.wrist_from_tip, offset)
+            self._held_visible = measured is not None
             return tip @ (offset if measured is None else measured)
         prior = tip @ offset
         wrist_extrinsics = self.wrist_from_tip @ np.linalg.inv(tip)
@@ -328,6 +329,7 @@ class CameraStack(FrontPolicy):
             return
         tip = self._tip(joints, origin)
         held = self._read_held(reading, tip, offset)
+        pickup_axis = tip[:2, 0].copy()
         offset = np.linalg.solve(tip, held)
         if self.rigid_tracking:
             # A partly hidden green cube can move the apparent center by
@@ -390,13 +392,16 @@ class CameraStack(FrontPolicy):
         if residual > 0.001:
             return
         yield Waypoint("align_above", np.r_[angles, 0.0], 68)
-        alignment = yield from self._align_for_seat(observe, reference, angles, offset, green, use_tracking)
+        alignment = yield from self._align_for_seat(
+            observe, reference, angles, offset, green, use_tracking, pickup_axis,
+        )
         if alignment is None:
             return
         reference, angles, actual = alignment
         # Compare vertical joint tracking against the free-space baseline. A supported
         # cube resists further descent; keep the jaws closed if this signal is absent.
         free_lag = actual[2, 3] - self._tip_transform(angles)[2, 3]
+        free_samples = [0.]
         for millimetres in range(7, -11, -1):
             angles, residual = self._vertical_target(reference, millimetres / 1000, angles)
             if residual > 0.001:
@@ -407,13 +412,27 @@ class CameraStack(FrontPolicy):
                 return
             actual = self._tip(joints, origin)
             lag = actual[2, 3] - self._tip_transform(angles)[2, 3] - free_lag
-            if millimetres <= 4 and lag > 0.0007:
-                break
+            if millimetres > 4:
+                free_samples.append(lag)
+                continue
+            if not np.isfinite(lag):
+                return
+            if lag <= .0007:
+                continue
+            if self.settle_steps:
+                yield Waypoint("settle", np.r_[angles, 0.0], self.settle_steps)
+            joints = observe()["state"]["right_arm"]
+            if not self._has_grip(joints):
+                return
+            if self.rigid_tracking and self.settle_steps and millimetres > 0:
+                held_tip = self._tip(joints, origin)
+                settled = held_tip[2, 3] - self._tip_transform(angles)[2, 3] - free_lag
+                if not np.isfinite(settled):
+                    return
+                if temporary_resistance(millimetres, lag, settled, free_samples):
+                    continue
+            break
         else:
-            return
-        if self.settle_steps:
-            yield Waypoint("settle", np.r_[angles, 0.0], self.settle_steps)
-        if not self._has_grip(observe()["state"]["right_arm"]):
             return
         if self.gradual_release:
             # Simulation jaw radians only. Keep the arm stationary while the
@@ -440,7 +459,8 @@ class CameraStack(FrontPolicy):
             yield from self._reseat(observe, np.array(verdict["red_xy"]),
                                     np.array(verdict["green_xy"]), retreat_target, yaw)
 
-    def _align_for_seat(self, observe, reference, angles, offset, green, use_tracking):
+    def _align_for_seat(self, observe, reference, angles, offset, green, use_tracking,
+                        pickup_axis=None):
         origin = np.zeros(3)
         reading = observe()
         actual = self._tip(reading["state"]["right_arm"], origin)
@@ -449,28 +469,42 @@ class CameraStack(FrontPolicy):
         aligned = self._read_held(reading, actual, offset)
         if use_tracking:
             aligned = self._tracked_pose(actual @ offset, aligned)
-        correction = green - aligned[:2, 3]
-        # Record the pre-compensation visual estimate for offline calibration.
-        self.last_alignment = dict(
-            applied=bool(0.0015 < np.linalg.norm(correction) <= 0.012),
-            goal=green.tolist(), offset=(correction * 1000).tolist(),
-            rot=aligned[:3, :3].tolist(), aperture=float(reading["state"]["right_arm"][5]),
-        )
-        if self.last_alignment["applied"]:
-            radius = np.linalg.norm(green)
+        candidates = [green]
+        if (self.rigid_tracking and self.cross_view_calibration and self._held_visible
+                and pickup_axis is not None and pickup_axis @ actual[:2, 0] < 0):
+            support = rotated_support(self.locator, reading["image"]["wrist"], self.wrist_intrinsics,
+                                      self.wrist_from_tip @ np.linalg.inv(actual), green)
+            if not np.array_equal(support, green):
+                # One partially visible wrist outline can only adjust the
+                # clearer earlier goal. Keep the original as an IK fallback.
+                candidates.insert(0, green + (support - green) / 3)
+        for index, goal in enumerate(candidates):
+            correction = goal - aligned[:2, 3]
+            self.last_alignment = dict(
+                applied=bool(0.0015 < np.linalg.norm(correction) <= 0.012),
+                goal=goal.tolist(), offset=(correction * 1000).tolist(),
+                rot=aligned[:3, :3].tolist(), aperture=float(reading["state"]["right_arm"][5]),
+            )
+            if not self.last_alignment["applied"]:
+                if index == len(candidates) - 1:
+                    return reference, angles, actual
+                continue
+            radius = np.linalg.norm(goal)
             intercept, slope, transverse = self.release_drift
             radial = np.clip(intercept + slope * (radius - .23), 0., .002)
-            tangent = np.array([-green[1], green[0]])
-            correction -= (radial * green + transverse * tangent) / radius
+            tangent = np.array([-goal[1], goal[0]])
+            correction -= (radial * goal + transverse * tangent) / radius
             if self.rigid_tracking:
-                correction += seating_shift(aligned[:2, 2], green / radius, radial)
-            reference[:2, 3] += correction
-            angles, residual = self._vertical_target(reference, 0.008, angles)
-            if residual > 0.001:
-                return
-            yield Waypoint("align_above", np.r_[angles, 0.0], 16)
+                correction += seating_shift(aligned[:2, 2], goal / radius, radial)
+            proposed = reference.copy()
+            proposed[:2, 3] += correction
+            updated, residual = self._vertical_target(proposed, .008, angles)
+            if residual > .001:
+                continue
+            reference[:2, 3] = proposed[:2, 3]
+            yield Waypoint("align_above", np.r_[updated, 0.0], 16)
             actual = self._tip(observe()["state"]["right_arm"], origin)
-        return reference, angles, actual
+            return reference, updated, actual
 
     def _reseat(self, observe, red, green, retreat, yaw=0.):
         """One local pick-and-place of a stable red cube atop the green cube."""

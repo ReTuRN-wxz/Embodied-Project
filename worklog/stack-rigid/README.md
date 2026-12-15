@@ -140,3 +140,21 @@ python worklog/stack-rigid/recorded.py "$CONSOLE" "$STACK_DATA" --compare-events
 The last command reads the course files locally. It never controls hardware.
 It generates the aggregate [event report](events.json). Use `regression.py`
 and `paired.py heldout` without paths to inspect the checked-in summaries.
+
+## Contact confirmation
+
+At the revision adding [final.csv](final.csv), the following commands
+reproduce the [600 independent pairs](../2026-12-15-stack-contact.md).
+The benefit is measured against the original controller. The previous
+three misses were diagnostic development cases by the time of this run.
+
+```bash
+export PYTHONPATH=.
+bash worklog/stack-rigid/run_stress.sh final runs/contact-final
+python worklog/stack-rigid/paired.py final
+python worklog/stack-rigid/check.py
+```
+
+Use a new output directory for repeated runs. All raw paired records
+include failures. Reusing the same reset seeds in a later regression
+does not add independent trials.

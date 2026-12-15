@@ -223,3 +223,44 @@ def seating_shift(up, radial, drift):
     magnitude = np.linalg.norm(up)
     excess = max(0., magnitude - np.sin(np.deg2rad(6.)))
     return up * (min(.002, CUBE_HALF * excess) / max(magnitude, 1e-6))
+
+
+def temporary_resistance(height_mm, lag, settled, free_samples):
+    """Reject an early, transient encoder excursion as evidence of contact.
+
+    At positive offsets, demand either agreement with the median free-space
+    readings or persistence through the stationary hold. The descent limits
+    and the original resistance threshold still apply.
+    """
+    return (height_mm > 0 and settled < .0007
+            and lag - np.median(free_samples) < .0007)
+
+
+def rotated_support(locator, image, intrinsics, extrinsics, goal):
+    """Measure the support in the same wrist image after a large tool rotation.
+
+    This cancels a small camera-origin error shared by both blocks. Require
+    a broad outline with edges constraining both axes and a nearby tabletop
+    solution. An ambiguous view leaves the front-camera goal unchanged.
+    """
+    from types import SimpleNamespace
+
+    edges = _edges(locator, image, "green")
+    if edges is None or len(edges) < 80 or np.min(np.ptp(edges, axis=0)) < 80:
+        return goal
+    frame = (image, intrinsics, extrinsics)
+    fit = fit_observed_cube(SimpleNamespace(locator=locator), [frame], "green", goal, tabletop=True)
+    if fit is None or np.linalg.norm(fit[:2] - goal) > .004:
+        return goal
+    corners = Rotation.from_euler("z", fit[2]).apply(locator.corners) + [*fit[:2], 0]
+    if (corners @ extrinsics[2, :3] + extrinsics[2, 3]).min() < .015:
+        return goal
+    uv = locator._project(corners, intrinsics, extrinsics)
+    planes = ConvexHull(uv).equations
+    distances = edges @ planes[:, :2].T + planes[:, 2]
+    if np.percentile(abs(np.max(distances, axis=1) + .5), 90) > 2.5:
+        return goal
+    normals = planes[np.argmax(distances, axis=1), :2]
+    if np.linalg.eigvalsh(normals.T @ normals / len(normals))[0] < .12:
+        return goal
+    return fit[:2]

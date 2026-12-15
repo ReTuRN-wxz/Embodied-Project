@@ -16,6 +16,7 @@ SUITES = {
     "robust": (("confirmbefore", "robust"), (21000, 22000, 23000), 300),
     "encoder": (("original", "tracked"), (32000, 33000, 34000), 100),
     "heldout": (("control", "follow"), (41000, 42000, 43000), 300),
+    "final": (("reference", "final"), (51000, 52000, 53000), 200),
 }
 RESULT = Path(__file__).resolve().parent
 
@@ -50,13 +51,13 @@ def check_positions(attempt):
                                    rtol=0., atol=1e-5)
 
 
-def check_run(path, start, count, bias, enabled):
+def check_run(path, start, count, bias, enabled, *, rescan=True):
     report = json.loads(path.read_text())
     assert report["task"] == "Stack" and report["policy"] == "front and wrist RGB with proprioception"
     assert report["cross_view"] and report["fixed_start_m"] is None
     # The public evaluation harness predates these CLI fields.
     if "rigid_tracking" in report:
-        assert report["rigid_tracking"] is enabled and report["rescan_home"]
+        assert report["rigid_tracking"] is enabled and report["rescan_home"] is rescan
         assert report["front_profile"] == "stack" and not report["gradual_release"]
         assert report["pickup_height_m"] == .028 and report["pickup_offset_m"] == .021
     cfg = report["config"]
@@ -93,7 +94,7 @@ def collect(folder, suite):
                 for prefix, enabled in zip(folders, (False, True), strict=True)]
         assert runs[0]["front_calibration"] == runs[1]["front_calibration"]
         for run in runs:
-            if suite in ("encoder", "heldout"):
+            if suite in ("encoder", "heldout", "final"):
                 verify_wrist(run["front_calibration"], True, bias/2)
                 for row in run["attempts"]:
                     check_positions(row)
