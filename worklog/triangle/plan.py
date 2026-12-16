@@ -28,7 +28,8 @@ def plan(arms, origins, detect, measure, readings, *, recorded=True,
             if err > 0.004:
                 raise RuntimeError('ik ' + str(err))
             return pose
-        gx = 0.202
+        # Counter the typical +X slide of green during the final push.
+        gx = .201 if recorded and brace_enabled and side == 'right' else .202
         gy = 0.179 + d * (0.001 if d == 1 else gap) + delta[0 if d == 1 else 1]
         yield move(ik(x, y, 0.074), 0.55, 60, 'above')
         yield move(ik(x, y, h), 0.55, 32, 'down')

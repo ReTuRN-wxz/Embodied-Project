@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from worklog.triangle.plan import plan
-from worklog.triangle.vision import TriangleView
+from worklog.triangle.vision import TriangleView, refine_center
 from track1.swap_v2 import LocalMotion
 from track1.stack_mount import stack_urdf
 root = Path(__file__).parent
@@ -59,7 +59,7 @@ def detect(color, d, shift):
     est = loc.locate(rgb, color, max_residual_px=4)
     if est is None:
         raise RuntimeError('vision')
-    return est
+    return refine_center(loc, rgb, color, est) if view and brace_enabled else est
 
 
 

@@ -16,7 +16,7 @@ from track1.stack_mount import stack_urdf
 from track1.stack_v2 import ConsoleLocator, matrix
 from track1.swap_v2 import LocalMotion
 from worklog.triangle.plan import plan
-from worklog.triangle.vision import TriangleView
+from worklog.triangle.vision import TriangleView, refine_center
 
 SIDES = ('left', 'right')
 PROMPT = 'join the triangles along their longest edges'
@@ -60,10 +60,11 @@ class DummyPolicy:
         loc = ConsoleLocator(self.view.k, self.view.ex)
         loc.corners = np.array([[x, y*d, z] for x, y in
                                 [(-.0205, 0), (.0205, 0), (0, .020)] for z in (0., .03)])
-        xy = loc.locate(self.frame(), color, max_residual_px=4)
+        rgb = self.frame()
+        xy = loc.locate(rgb, color, max_residual_px=4)
         if xy is None or not (.18 < xy[0] < .24 and .08 < d*(xy[1]-.179) < .145):
             raise ValueError('Missing triangle or unexpected starting placement')
-        return xy
+        return refine_center(loc, rgb, color, xy)
 
     def start(self, measured):
         from joint_units import SINGLE_LIMITS_DEG

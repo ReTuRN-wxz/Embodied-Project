@@ -234,3 +234,40 @@ replays finished in 1068 ticks with ideal joint tracking. They do not
 test real grip, latency, jaw feedback, arbitrary rotations or slippage.
 The policy uses encoder state for initialization and bounds checks, then
 timed targets and RGB checks. Small corrections can consume most of 45 s.
+
+## Robustness check · 2026-12-16
+
+[All runs](robustness.csv). Cross each of eight starts with two camera
+profiles and three table materials, as above. These are repeated measures,
+not 48 independent layouts. Keep the original 3 mm gap / 4 mm offset /
+5 degree angle and 30-frame stability checks. Only recorded brace runs
+and the triangle V2 adapter use the new correction.
+
+| Seeds | Run | Change from dcb83b6 | Pass |
+|---|---|---|---|
+| 500–507 | test | original | 42/48 |
+| 500–507 | yaw | rotate green carry axis by −4 degrees | 30/48 |
+| 500–507 | less | stop sweep at 160 mm | 43/48 |
+| 500–507 | cent | refine bounds using silhouette centroid | 44/48 |
+| 500–507 | combo | centroid plus short sweep | 43/48 |
+| 500–507 | trim | centroid plus green release X=201 mm | 47/48 |
+| 600–607 | base | original | 43/48 |
+| 600–607 | fresh | same as trim | 48/48 |
+
+Use the preceding commands with start 500 or 600. The two original
+runs correspond to dcb83b6. The second set of starts had baseline results
+available before the candidate was finalized. No test pose is used at
+runtime. The centroid update uses the projected convex hull of the six
+vertices and ignores shifts of 1.5 mm or larger. The 1 mm release adjustment
+compensates observed positive X slide. Keep the previous first push distance.
+On the first batch sort dropped 24 to 23 and sort_late rose 18 to 24.
+Seed 502 on ice in sort missed by 0.71 mm tangentially. On the second
+batch sort rose 21 to 24 and sort_late rose 22 to 24. Of 96 updated runs,
+69 recorded red contact by the left brace, none logged a sweep scrape or
+arm collision. The others can succeed without pressing against the stop.
+
+Offline normalized adapter check also repeats both inverse-warp replays
+with ±3 pixel diagonal translations. All six completed with bounded commands.
+It uses ideal tracking and fixed image snapshots, not physical outcomes.
+The original camera assumptions, friction range and fixed opposing initial
+orientation still apply. Real jaws are uncalibrated for these prisms.

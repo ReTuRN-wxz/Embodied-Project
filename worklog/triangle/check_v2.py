@@ -17,13 +17,14 @@ scales = {s:np.r_[np.array(v)*360/4095/200, 1.] for s,v in spans.items()}
 home = [[-4.34,-93.55,91.68,70.69,-2.18,14.37],[8.83,-87.42,89.96,70.31,3.60,22.48]]
 
 
-def test(name):
+def test(name, dx, dy):
     view = TriangleView(name)
     # Nearest inverse warp only for generating approximate raw test inputs.
     tree = cKDTree(view.rectify.coords.reshape(2,-1).T)
     indices = tree.query(np.indices((480,640)).reshape(2,-1).T)[1]
     def raw(path):
-        return np.asarray(Image.open(path)).reshape(-1,3)[indices].reshape(480,640,3)
+        frame = np.asarray(Image.open(path)).reshape(-1,3)[indices].reshape(480,640,3)
+        return np.roll(frame, (dy, dx), axis=(0, 1))
     prefix = 'capture'+name
     start = raw(root/(prefix+'red.png'))
     green = raw(root/(prefix+'green.png'))
@@ -52,7 +53,7 @@ def test(name):
             previous = p.phase
         if p.done:
             assert p.view.name == name and parks == 2 and p.readings
-            print(name, tick, p.readings)
+            print(name, dx, dy, tick, p.readings)
             return
     raise AssertionError('Timeout')
 
@@ -63,4 +64,5 @@ with TemporaryDirectory() as tmp:
         jaw_pct=[[2,29,30,32,38,40],[20.5,32,33,34,40,46]])))
     os.environ['TRIANGLE_CALIBRATION'] = str(path)
     for name in ('sort','sort_late'):
-        test(name)
+        for dx, dy in ((0, 0), (-3, 3), (3, -3)):
+            test(name, dx, dy)

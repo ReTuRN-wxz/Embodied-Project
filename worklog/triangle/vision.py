@@ -52,3 +52,30 @@ class TriangleView:
         # In recorded views +Y points right. Put red on the left for the gap test.
         crop = rgb[v-9:v+9, u-45:u+45]
         return seam_pixels(crop[:, ::-1] if self.ex[0, 1] > 0 else crop, cropped=True)
+
+
+def refine_center(locator, rgb, color, xy):
+    """Refine a bounds fit using the centroid of the projected triangular prism."""
+    from scipy.ndimage import binary_fill_holes
+    from scipy.spatial import ConvexHull
+
+    pixels = locator._colored_pixels(rgb, color)
+    if pixels is None:
+        return xy
+    mask = np.zeros(rgb.shape[:2], bool)
+    mask[pixels[:, 1].astype(int), pixels[:, 0].astype(int)] = True
+    center = np.array(np.nonzero(binary_fill_holes(mask))).mean(axis=1)[::-1] + .5
+
+    def centroid(point):
+        uv = locator._project(locator.corners + [*point, 0], locator.intrinsics,
+                              locator.world_to_camera)
+        v = uv[ConvexHull(uv).vertices]
+        w = np.roll(v, -1, axis=0)
+        area = v[:, 0]*w[:, 1] - v[:, 1]*w[:, 0]
+        return ((v+w)*area[:, None]).sum(axis=0)/(3*area.sum())
+
+    proj = centroid(xy)
+    jac = np.column_stack([(centroid(xy+h)-proj)/.0001 for h in np.eye(2)*.0001])
+    delta = np.linalg.solve(jac, center-proj)
+    # Ignore corrections inconsistent with the original fit (e.g. occlusion).
+    return xy + delta if np.linalg.norm(delta) < .0015 else xy
