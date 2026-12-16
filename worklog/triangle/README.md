@@ -76,3 +76,40 @@ The local runner sends the sweep one waypoint at a time. The seed 0
 recording adds an observer camera for video only. Local full.mp4 and
 slow.mp4 under runs/push show a 28.8 mm gap closing to 0.31 mm.
 Next test visual remeasurement after withdrawal before a second push.
+
+## Translation bias and visual nudges · 2026-12-16
+
+[Paired simulation results](bias.csv). Each front frame has the same ±1 px
+translation per axis per trial. The two release targets independently receive
+uniform ±4 mm Y offsets. The controller estimates translation from the dark
+table T in this 640×480 fixture. No true poses or injected errors are used
+to decide whether to nudge. This does not calibrate camera rotation or depth.
+
+After withdrawal, check blank pixels between colors on 18 central rows.
+Reject weak or inconsistent views. If the seam is 1–10 px, approach in
+2 mm steps, then 1 mm steps, extending the previous endpoint by 1 mm.
+Withdraw and repeat only if the gap shrank by at least 0.25 px and is still
+visible. Two extra strokes cost 244 ticks, total 1229 at 30 Hz (~41 s).
+A third would exceed 45 s. Reject right-arm table contact during pushing.
+A discarded fast reapproach scraped the table. Final stepped corrections
+had no such contact. Occlusion can hide a gap when both pieces rotate.
+
+| Seeds | Raw fixed | Registered fixed | Up to one | Up to two |
+|---|---:|---:|---:|---:|
+| 200–223 development | 8/24 | 18/24 | 19/24 | 19/24 |
+| 300–323 additional | untested | 19/24 | 19/24 | 20/24 |
+
+These are exploratory trials. Both batches informed the approach revision.
+Identical action sequences share one rollout. Reran changed branches,
+including all 10 nudge cases. The exploratory cap was three but none
+requested a third. Seed 300 ended at 10.10, 6.05 and 2.65 mm across the
+three registered variants. Only one case used two corrections.
+Do not interpret these rates as hardware performance.
+
+Run from the repo root, varying --corrections=0/1/2 and omitting
+--register for raw fixed. Use unique result names.
+
+```sh
+PYTHONPATH=. python worklog/triangle/run.py aligned2 26 28 28 24 300 --push --bias --register --corrections=2
+PYTHONPATH=. python worklog/triangle/score.py aligned2
+```

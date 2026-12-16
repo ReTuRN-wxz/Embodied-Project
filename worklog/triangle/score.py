@@ -21,7 +21,10 @@ for arg in sys.argv[1:]:
     for row in map(json.loads, (root / (arg + '.jsonl')).open()):
         tail = row['trace'][-30:]
         result = score(tail[-1])
-        rows.append([row['seed'], len(tail) == 30 and all((score(t)[0] for t in tail)), tail[-1][3], *result[1:]])
+        # Right-arm sweep begins after 695 ticks in the push sequence.
+        scrape = 'readings' in row and bool(row['readings']) and any(
+            tick >= 695 and 'table' in pair for tick, pair in row['hits'])
+        rows.append([row['seed'], not scrape and len(tail) == 30 and all((score(t)[0] for t in tail)), tail[-1][3], *result[1:]])
     print(arg, len(rows), sum((x[1] for x in rows)))
     with (root / (arg + '.csv')).open('w') as f:
         w = csv.writer(f)

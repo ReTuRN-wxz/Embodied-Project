@@ -23,8 +23,24 @@ def call(op, **kw):
     return (a, [proc.stdout.read(n) for n in a['sizes']])
 from track1.front_cube import FrontCubeLocator
 
-def detect(color, d):
+from worklog.triangle.feedback import register, seam_pixels, next_stop, stroke
+
+options = sys.argv[7:]
+biased = '--bias' in options
+align = '--register' in options
+limit = next((int(a.split('=')[1]) for a in options if a.startswith('--corrections=')), 0)
+if not 0 <= limit <= 2 or (limit and '--push' not in options):
+    raise ValueError('Use --push with 0 to 2 corrections')
+
+
+def front(shift):
     rgb = np.asarray(Image.open(io.BytesIO(call('read', views=['front'])[1][0])))
+    shifted = np.roll(rgb, shift, (0, 1))
+    return register(shifted) if align else shifted
+
+
+def detect(color, d, shift):
+    rgb = front(shift)
     loc = FrontCubeLocator(k, ex)
     loc.corners = np.array([[x, y * d, z] for x, y in [(-0.0205, 0), (0.0205, 0), (0, 0.02)] for z in (0.0, 0.03)])
     est = loc.locate(rgb, color, max_residual_px=4)
@@ -35,6 +51,10 @@ def detect(color, d):
 push_enabled = "--push" in sys.argv[7:]
 
 def attempt(seed, movie):
+    noise = np.random.default_rng([seed, 572])
+    shift = tuple(noise.choice([-1, 1], 2).tolist()) if biased else (0, 0)
+    delta = noise.uniform(-.004, .004, 2) if biased else np.zeros(2)
+    readings = []
     rng = np.random.default_rng(seed)
     points = {c: [rng.uniform(0.19, 0.23), 0.179 + d * rng.uniform(0.09, 0.135), 0 if d == 1 else np.pi] for c, d in [('red', 1), ('green', -1)]}
     state = call('reset', seed=seed, points=points)[0]
@@ -59,7 +79,7 @@ def attempt(seed, movie):
         for side, c, d in [('left', 'red', 1), ('right', 'green', -1)]:
             arm = arms[side]
             sl = arm.slices[side]
-            x, y = detect(c, d)
+            x, y = detect(c, d, shift)
             axis = np.array([0.0, -d, 0.0])
 
             def ik(x, y, z):
@@ -69,7 +89,7 @@ def attempt(seed, movie):
                     raise RuntimeError('ik ' + str(err))
                 return pose
             gx = 0.202
-            gy = 0.179 + d * (0.001 if d == 1 else gap)
+            gy = 0.179 + d * (0.001 if d == 1 else gap) + delta[0 if d == 1 else 1]
             move(ik(x, y, 0.074), 0.55, 60, 'above')
             move(ik(x, y, h), 0.55, 32, 'down')
             move(ik(x, y, h), 0.0, 28, 'close')
@@ -93,6 +113,14 @@ def attempt(seed, movie):
                 for y in np.linspace(.108, .162, 28):
                     move(push(y, .012), 0., 3, 'push')
                 move(push(.112, .012), 0., 24, 'back')
+                end = 162
+                for iteration in range(limit + 1):
+                    readings.append(seam_pixels(front(shift)))
+                    end = next_stop(readings, end)
+                    if iteration == limit or end is None:
+                        break
+                    for y, ticks in stroke(end):
+                        move(push(y, .012), 0., ticks, 'nudge')
                 move(push(.112, .079), 0., 24, 'clear_push')
             move(SWAP_PARK[sl][:5], 1.0, 65, 'park')
         move(SWAP_PARK[sl][:5], 1.0, 35, 'hold')
@@ -110,7 +138,7 @@ def attempt(seed, movie):
         a, b = [np.array(pos[c]) for c in ['red', 'green']]
         return np.round(np.r_[1000 * (a[:2] - b[:2]), np.degrees(np.arctan2(a[4], a[3])), np.degrees(np.arctan2(-b[4], -b[3]))], 2)
     print(seed, len(log), log[-1][3:], measures(log[-1][0]), flush=True)
-    return dict(seed=seed, events=events, initial=points, trace=log, hits=result["hits"])
+    return dict(seed=seed, readings=readings, shift=shift, delta=delta.tolist(), events=events, initial=points, trace=log, hits=result["hits"])
 try:
     cfg = call('init')[0]
     globals().update(cfg)
