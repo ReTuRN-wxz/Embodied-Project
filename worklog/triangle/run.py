@@ -1,0 +1,108 @@
+import subprocess, sys, json, io
+from pathlib import Path
+import numpy as np
+from PIL import Image
+from track1.arm_spec import SWAP_PARK
+from track1.arm_spec import HOME
+from track1.swap_v2 import LocalMotion
+from track1.stack_mount import stack_urdf
+root = Path(__file__).parent
+import os
+script = (root / 'physics.py').resolve()
+root = Path('runs/triangle')
+root.mkdir(exist_ok=True, parents=True)
+proc = subprocess.Popen([sys.executable, '-u', str(script), str(stack_urdf())], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=dict(os.environ, PYTHONPATH=str(Path.cwd())))
+
+def call(op, **kw):
+    proc.stdin.write((json.dumps(dict(op=op, **kw), default=lambda x: x.tolist()) + '\n').encode())
+    proc.stdin.flush()
+    line = proc.stdout.readline()
+    if not line.startswith(b'{'):
+        raise RuntimeError(line[:200])
+    a = json.loads(line)
+    return (a, [proc.stdout.read(n) for n in a['sizes']])
+from track1.front_cube import FrontCubeLocator
+
+def detect(color, d):
+    rgb = np.asarray(Image.open(io.BytesIO(call('read', views=['front'])[1][0])))
+    loc = FrontCubeLocator(k, ex)
+    loc.corners = np.array([[x, y * d, z] for x, y in [(-0.0205, 0), (0.0205, 0), (0, 0.02)] for z in (0.0, 0.03)])
+    est = loc.locate(rgb, color, max_residual_px=4)
+    if est is None:
+        raise RuntimeError('vision')
+    return est
+
+def attempt(seed, movie):
+    rng = np.random.default_rng(seed)
+    points = {c: [rng.uniform(0.19, 0.23), 0.179 + d * rng.uniform(0.09, 0.135), 0 if d == 1 else np.pi] for c, d in [('red', 1), ('green', -1)]}
+    state = call('reset', seed=seed, points=points)[0]
+    u = np.tile(HOME, 2)
+    frames = []
+    events = []
+    t = 0
+
+    def move(pose, grip, n, label):
+        nonlocal t
+        u[sl] = np.r_[pose, grip]
+        a, im = call('step', u=u, n=n, movie=movie)
+        frames.extend(im)
+        t += n
+        events.append([t, label, round(a['q'][sl][-1], 3)])
+        if a['stop']:
+            raise RuntimeError('collision')
+    try:
+        for side, c, d in [('left', 'red', 1), ('right', 'green', -1)]:
+            sl = arms[side].slices[side]
+            move(SWAP_PARK[sl][:5], 1.0, 25, 'clear')
+        for side, c, d in [('left', 'red', 1), ('right', 'green', -1)]:
+            arm = arms[side]
+            sl = arm.slices[side]
+            x, y = detect(c, d)
+            axis = np.array([0.0, -d, 0.0])
+
+            def ik(x, y, z):
+                goal = np.array([x, y, z]) - origins[side] - axis * offset
+                pose, err = arm._solve(goal, HOME[:5], 0, axis)
+                if err > 0.004:
+                    raise RuntimeError('ik ' + str(err))
+                return pose
+            gx = 0.202
+            gy = 0.179 + d * (0.001 if d == 1 else gap)
+            move(ik(x, y, 0.074), 0.55, 60, 'above')
+            move(ik(x, y, h), 0.55, 32, 'down')
+            move(ik(x, y, h), 0.0, 28, 'close')
+            move(ik(x, y, 0.075), 0.0, 30, 'lift')
+            move(ik(gx, gy, 0.075), 0.0, 50, 'carry')
+            z = h + (0.002 if d == 1 else 0.032)
+            move(ik(gx, gy, z), 0.0, 40, 'lower')
+            move(ik(gx, gy, z), 0.28, 20, 'release')
+            move(ik(gx, gy, 0.075), 0.45, 30, 'up')
+            move(SWAP_PARK[sl][:5], 1.0, 65, 'park')
+        move(SWAP_PARK[sl][:5], 1.0, 35, 'hold')
+    except RuntimeError as exc:
+        print(exc)
+    log = call('finish')[0]['log']
+    if movie:
+        dest = root / sys.argv[1]
+        dest.mkdir(exist_ok=True)
+        for i, b in enumerate(frames):
+            (dest / f'{i:04}.jpg').write_bytes(b)
+
+    def measures(pos):
+        a, b = [np.array(pos[c]) for c in ['red', 'green']]
+        return np.round(np.r_[1000 * (a[:2] - b[:2]), np.degrees(np.arctan2(a[4], a[3])), np.degrees(np.arctan2(-b[4], -b[3]))], 2)
+    print(seed, len(log), log[-1][3:], measures(log[-1][0]), flush=True)
+    return dict(seed=seed, events=events, initial=points, trace=log)
+try:
+    cfg = call('init')[0]
+    globals().update(cfg)
+    lo = np.array(lo)
+    hi = np.array(hi)
+    arms = {s: LocalMotion(stack_urdf(), s, sl, dict(front_K=k, front_from_base=ex, wrist_K=wrist), lo[sl], hi[sl]) for s, sl in [('left', slice(0, 6)), ('right', slice(6, 12))]}
+    offset, h, gap = [float(x) / 1000 for x in sys.argv[2:5]]
+    with (root / (sys.argv[1] + '.jsonl')).open('x') as f:
+        for seed in range(int(sys.argv[6]), int(sys.argv[6]) + int(sys.argv[5])):
+            print(json.dumps(attempt(seed, len(sys.argv) > 7)), file=f, flush=True)
+finally:
+    proc.stdin.close()
+    proc.wait()
