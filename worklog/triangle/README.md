@@ -154,3 +154,31 @@ Red motion is net XY displacement of its long-edge midpoint from tick 695
 to finish. In half 410 red was already misplaced before pushing. In half
 411 red moved 14.83 mm. In ice 407 and 409 the seam closed but tangential
 offset exceeded 4 mm. The current score does not bound global drift.
+
+## Optional left brace · 2026-12-16
+
+[Results](brace.csv) paired with [single-arm sweeps](friction.csv) on
+400–411. These are exploratory, with 407–409 also used to tune the motion.
+The initial simultaneous approach caused wrist/gripper collisions. The
+retained variant stages the right hand first, then closes the left hand
+with its pinch axis along +Y. The left tip stops at Y=218 mm while the
+right continues to 158 mm. Both back off in 1 mm increments before
+checking the seam. The left hand stays nearby during optional nudges.
+
+| Table material | Single | Braced | Mean red motion single / braced (mm) |
+|---|---:|---:|---:|
+| mid 0.30 | 12/12 | 5/12 | 5.32 / 4.58 |
+| half 0.15 | 10/12 | 11/12 | 8.60 / 3.92 |
+| ice 0.05 | 10/12 | 11/12 | 8.61 / 3.70 |
+
+No inter-arm or sweep table contact in these 36 final simulations.
+Left contact with red in 35. Half 410 missed red during placement.
+All seven mid failures exceeded 3 mm seam gap. Keep bracing optional.
+The endpoint, timing and release changed together. Hardware untested.
+Batched worker generated results. Single-host equivalent below, changing
+the output name and table coefficient per run.
+
+```sh
+PYTHONPATH=. python worklog/triangle/run.py braceIce 26 28 14 12 400 --push --close-place --brace --table-mu=0.05 --register --bias --corrections=2
+PYTHONPATH=. python worklog/triangle/score.py braceIce
+```

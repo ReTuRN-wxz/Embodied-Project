@@ -33,6 +33,13 @@ def prism(self, name, color):
 SortEnv._make_cube = prism
 e = SortEnv(urdf=Path(sys.argv[1]), render_mode='rgb_array')
 
+if len(sys.argv) > 2:
+    mu = float(sys.argv[2])
+    table = next(o for o in e.scene.get_entities() if o.name == 'table')
+    shape = table.find_component_by_type(sapien.physx.PhysxRigidStaticComponent).collision_shapes[0]
+    shape.set_physical_material(sapien.physx.PhysxMaterial(mu, mu, 0.))
+
+
 def setup(opts):
     for c, (x, y, angle) in opts.items():
         obj, body = e.cubes[c]
@@ -79,7 +86,7 @@ for line in sys.stdin:
                 e.scene.step()
                 pairs = set(e._active_contacts())
                 for pair in pairs:
-                    if ('green_cube' in pair or 'table' in pair) and any(x.startswith('right_') for x in pair):
+                    if any(o in pair for o in ('red_cube', 'green_cube', 'table')) and any(x.startswith(('left_', 'right_')) for x in pair):
                         hits.append([len(log), sorted(pair)])
                     if any((x.startswith('left_') for x in pair)) and any((x.startswith('right_') for x in pair)):
                         fault = 'arm_contact'

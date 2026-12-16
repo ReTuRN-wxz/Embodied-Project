@@ -11,7 +11,8 @@ import os
 script = (root / 'physics.py').resolve()
 root = Path('runs/triangle')
 root.mkdir(exist_ok=True, parents=True)
-proc = subprocess.Popen([sys.executable, '-u', str(script), str(stack_urdf())], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=dict(os.environ, PYTHONPATH=str(Path.cwd())))
+friction = [arg.split('=', 1)[1] for arg in sys.argv[7:] if arg.startswith('--table-mu=')]
+proc = subprocess.Popen([sys.executable, '-u', str(script), str(stack_urdf()), *friction], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=dict(os.environ, PYTHONPATH=str(Path.cwd())))
 
 def call(op, **kw):
     proc.stdin.write((json.dumps(dict(op=op, **kw), default=lambda x: x.tolist()) + '\n').encode())
@@ -28,6 +29,9 @@ from worklog.triangle.feedback import register, seam_pixels, next_stop, stroke
 options = sys.argv[7:]
 push_enabled = "--push" in options
 close_place = '--close-place' in options
+brace_enabled = '--brace' in options
+if brace_enabled and not close_place:
+    raise ValueError('--brace requires --close-place')
 if close_place and not push_enabled:
     raise ValueError('--close-place requires --push')
 biased = '--bias' in options
@@ -114,13 +118,31 @@ def attempt(seed, movie):
                         raise RuntimeError('push IK ' + str(err))
                     return pose
 
+                def brace(y, z):
+                    goal = np.array([.202, y, z]) - origins['left']
+                    pose, err = arms['left']._solve(goal, HOME[:5], 0, [0., 1., 0.])
+                    if err > .002:
+                        raise RuntimeError('brace IK ' + str(err))
+                    u[:6] = np.r_[pose, 0.]
+
                 start = .117 if close_place else .107
                 move(push(start, .079), 0., 30, 'prepare')
+                if brace_enabled:
+                    brace(.244, .079)
+                    move(push(start, .079), 0., 55, 'approach')
+                    brace(.244, .012)
                 move(push(start, .012), 0., 28, 'behind')
-                for y in np.linspace(.118 if close_place else .108, .162, 23 if close_place else 28):
+                end = 158 if brace_enabled else 162
+                first = 118 if close_place else 108
+                for y in np.linspace(first / 1000, end / 1000, (end - first) // 2 + 1):
+                    if brace_enabled:
+                        brace(max(.218, .244 - (y - .116)), .012)
                     move(push(y, .012), 0., 3, 'push')
+                if brace_enabled:
+                    for mm in range(1, 9):
+                        brace((218 + mm) / 1000, .012)
+                        move(push(.158 - mm / 1000, .012), 0., 3, 'soft')
                 move(push(.112, .012), 0., 24, 'back')
-                end = 162
                 for iteration in range(limit + 1):
                     readings.append(seam_pixels(front(shift)))
                     end = next_stop(readings, end)
@@ -128,7 +150,14 @@ def attempt(seed, movie):
                         break
                     for y, ticks in stroke(end):
                         move(push(y, .012), 0., ticks, 'nudge')
+                if brace_enabled:
+                    for mm in range(228, 245, 2):
+                        brace(mm / 1000, .012)
+                        move(push(.112, .012), 0., 3, 'unbrace')
+                    brace(.244, .079)
                 move(push(.112, .079), 0., 24, 'clear_push')
+                if brace_enabled:
+                    u[:6] = SWAP_PARK[:6]
             move(SWAP_PARK[sl][:5], 1.0, 65, 'park')
         move(SWAP_PARK[sl][:5], 1.0, 35, 'hold')
     except RuntimeError as exc:
