@@ -2,9 +2,9 @@
 import numpy as np
 
 
-def seam_pixels(rgb):
+def seam_pixels(rgb, *, cropped=False):
     # Central rows of the known assembly area, away from the thin corners.
-    r, g, b = rgb[236:254, 275:365].astype(float).transpose(2, 0, 1)
+    r, g, b = (rgb if cropped else rgb[236:254, 275:365]).astype(float).transpose(2, 0, 1)
     red = (r > 65) & (r > 1.6 * np.maximum(g, b))
     green = (g > 65) & (g > 1.2 * np.maximum(r, b))
     widths = []

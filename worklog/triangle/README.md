@@ -182,3 +182,55 @@ the output name and table coefficient per run.
 PYTHONPATH=. python worklog/triangle/run.py braceIce 26 28 14 12 400 --push --close-place --brace --table-mu=0.05 --register --bias --corrections=2
 PYTHONPATH=. python worklog/triangle/score.py braceIce
 ```
+
+## Recorded camera profiles and normalized console · 2026-12-16
+
+Reused the two [Sort camera fits](../2026-12-15-front-real.md). On the 100
+released initial RGB frames, identify selected sort 49 times and sort_late
+51 times. All passed rectification and stripe alignment. This includes fit
+frames and contains no triangle trials. Projection of the join at
+(202,179,30) mm is near (313,196) or (329,192) px. In both views red is
+on the right. Align translation using projected table bands and measure
+the central seam relative to that projection. Wrist images are unused.
+
+[Paired simulation](views.csv) on eight fresh starts 500–507 repeated
+under two rectified views and three table materials. Image bias ±1 px
+per axis, release offsets up to 4 mm, fixed opposing orientation. With
+recorded views, the left stop moved 218 to 224 mm and the right 158 to
+162 mm after pilot trials on 400–403. Other runs keep the old endpoints.
+Sort passed 8/8 at each friction. Late Sort passed 6/8 at each friction.
+There were 39 left brace contacts, zero logged arm collisions or sweep
+scrapes. Three misses exceeded tangential tolerance, two exceeded gap
+tolerance and one exceeded angle tolerance. These trials used the batched
+physics worker with direct simulator targets. The shared generator was
+also replayed for both videos (503, 0.30). No live robot was connected.
+
+From the repo root with SAPIEN, course assets and the corrected model:
+
+```sh
+export PYTHONPATH=.
+for view in sort sort_late; do
+  for mu in 0.30 0.15 0.05; do
+    id="test_${view}_${mu}"
+    python worklog/triangle/run.py "$id" 26 28 14 8 500 --push --close-place --brace --bias --register --corrections=2 --view="$view" --table-mu="$mu"
+    python worklog/triangle/score.py "$id"
+  done
+  python worklog/triangle/run.py "capture$view" 26 28 14 1 503 --push --close-place --brace --bias --register --corrections=2 --view="$view" --table-mu=0.30 video
+done
+PYTHONPATH=".:${CONSOLE}/scripts" python worklog/triangle/check_v2.py
+```
+
+The separate triangle_v2_policy.py adapter accepts normalized dual-arm
+states with console scales, raw front RGB and the prompt
+"join the triangles along their longest edges". Only for a designated
+Bonus run through the Sort slot, TRIANGLE_SORT_TRANSPORT=1 allows the
+Sort prompt. Keep it unset for required tasks. TRIANGLE_CALIBRATION points
+to a rig JSON with reset_deg_pct (2 × 6, five angles in degrees and jaw
+percentage) and jaw_pct (2 × 6, measured jaw percentages corresponding to
+simulation openings 0, .20, .24, .28, .45 and 1). Left row first. The
+assumed base spacing is 358 mm. Fixture values in check_v2.py are
+synthetic and unsuitable for hardware. Both approximate inverse-warp
+replays finished in 1068 ticks with ideal joint tracking. They do not
+test real grip, latency, jaw feedback, arbitrary rotations or slippage.
+The policy uses encoder state for initialization and bounds checks, then
+timed targets and RGB checks. Small corrections can consume most of 45 s.

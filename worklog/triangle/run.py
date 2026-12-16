@@ -2,8 +2,8 @@ import subprocess, sys, json, io
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from track1.arm_spec import SWAP_PARK
-from track1.arm_spec import HOME
+from worklog.triangle.plan import plan
+from worklog.triangle.vision import TriangleView
 from track1.swap_v2 import LocalMotion
 from track1.stack_mount import stack_urdf
 root = Path(__file__).parent
@@ -12,7 +12,8 @@ script = (root / 'physics.py').resolve()
 root = Path('runs/triangle')
 root.mkdir(exist_ok=True, parents=True)
 friction = [arg.split('=', 1)[1] for arg in sys.argv[7:] if arg.startswith('--table-mu=')]
-proc = subprocess.Popen([sys.executable, '-u', str(script), str(stack_urdf()), *friction], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=dict(os.environ, PYTHONPATH=str(Path.cwd())))
+name = next((a.split('=', 1)[1] for a in sys.argv[7:] if a.startswith('--view=')), None)
+view = TriangleView(name) if name else None
 
 def call(op, **kw):
     proc.stdin.write((json.dumps(dict(op=op, **kw), default=lambda x: x.tolist()) + '\n').encode())
@@ -24,7 +25,7 @@ def call(op, **kw):
     return (a, [proc.stdout.read(n) for n in a['sizes']])
 from track1.front_cube import FrontCubeLocator
 
-from worklog.triangle.feedback import register, seam_pixels, next_stop, stroke
+from worklog.triangle.feedback import register, seam_pixels
 
 options = sys.argv[7:]
 push_enabled = "--push" in options
@@ -44,12 +45,16 @@ if not 0 <= limit <= 2 or (limit and '--push' not in options):
 def front(shift):
     rgb = np.asarray(Image.open(io.BytesIO(call('read', views=['front'])[1][0])))
     shifted = np.roll(rgb, shift, (0, 1))
+    if view:
+        return view.align(shifted) if align else shifted
     return register(shifted) if align else shifted
 
 
 def detect(color, d, shift):
     rgb = front(shift)
-    loc = FrontCubeLocator(k, ex)
+    if 'video' in options:
+        Image.fromarray(rgb).save(root / (sys.argv[1]+color+'.png'))
+    loc = FrontCubeLocator(view.k, view.ex) if view else FrontCubeLocator(k, ex)
     loc.corners = np.array([[x, y * d, z] for x, y in [(-0.0205, 0), (0.0205, 0), (0, 0.02)] for z in (0.0, 0.03)])
     est = loc.locate(rgb, color, max_residual_px=4)
     if est is None:
@@ -65,102 +70,30 @@ def attempt(seed, movie):
     readings = []
     rng = np.random.default_rng(seed)
     points = {c: [rng.uniform(0.19, 0.23), 0.179 + d * rng.uniform(0.09, 0.135), 0 if d == 1 else np.pi] for c, d in [('red', 1), ('green', -1)]}
-    state = call('reset', seed=seed, points=points)[0]
-    u = np.tile(HOME, 2)
+    call('reset', seed=seed, points=points)
     frames = []
     events = []
     t = 0
 
-    def move(pose, grip, n, label):
-        nonlocal t
-        u[sl] = np.r_[pose, grip]
-        a, im = call('step', u=u, n=n, movie=movie)
-        frames.extend(im)
-        t += n
-        events.append([t, label, round(a['q'][sl][-1], 3)])
-        if a['stop']:
-            raise RuntimeError('collision')
+    def measure():
+        frame = front(shift)
+        if movie and not readings:
+            Image.fromarray(frame).save(root / (sys.argv[1]+'seam.png'))
+        return view.seam(frame) if view else seam_pixels(frame)
+
     try:
-        for side, c, d in [('left', 'red', 1), ('right', 'green', -1)]:
-            sl = arms[side].slices[side]
-            move(SWAP_PARK[sl][:5], 1.0, 25, 'clear')
-        for side, c, d in [('left', 'red', 1), ('right', 'green', -1)]:
-            arm = arms[side]
-            sl = arm.slices[side]
-            x, y = detect(c, d, shift)
-            axis = np.array([0.0, -d, 0.0])
-
-            def ik(x, y, z):
-                goal = np.array([x, y, z]) - origins[side] - axis * offset
-                pose, err = arm._solve(goal, HOME[:5], 0, axis)
-                if err > 0.004:
-                    raise RuntimeError('ik ' + str(err))
-                return pose
-            gx = 0.202
-            gy = 0.179 + d * (0.001 if d == 1 else gap) + delta[0 if d == 1 else 1]
-            move(ik(x, y, 0.074), 0.55, 60, 'above')
-            move(ik(x, y, h), 0.55, 32, 'down')
-            move(ik(x, y, h), 0.0, 28, 'close')
-            move(ik(x, y, 0.075), 0.0, 30, 'lift')
-            move(ik(gx, gy, 0.075), 0.0, 50, 'carry')
-            z = h + (0.002 if d == 1 or push_enabled else 0.032)
-            move(ik(gx, gy, z), 0.0, 40, 'lower')
-            # Limit jaw travel near the stationary red prism.
-            narrow = close_place and side == 'right'
-            move(ik(gx, gy, z), 0.20 if narrow else 0.28, 20, 'release')
-            move(ik(gx, gy, 0.075), 0.24 if narrow else 0.45, 30, 'up')
-            if push_enabled and side == 'right':
-                # Close above the table. Pinch along X so the side of the
-                # fingers faces +Y. The waypoint height refers to the URDF tip.
-                def push(y, z):
-                    pose, err = arm._solve([.202, y, z], HOME[:5], 0, np.array([1., 0., 0.]))
-                    if err > .002:
-                        raise RuntimeError('push IK ' + str(err))
-                    return pose
-
-                def brace(y, z):
-                    goal = np.array([.202, y, z]) - origins['left']
-                    pose, err = arms['left']._solve(goal, HOME[:5], 0, [0., 1., 0.])
-                    if err > .002:
-                        raise RuntimeError('brace IK ' + str(err))
-                    u[:6] = np.r_[pose, 0.]
-
-                start = .117 if close_place else .107
-                move(push(start, .079), 0., 30, 'prepare')
-                if brace_enabled:
-                    brace(.244, .079)
-                    move(push(start, .079), 0., 55, 'approach')
-                    brace(.244, .012)
-                move(push(start, .012), 0., 28, 'behind')
-                end = 158 if brace_enabled else 162
-                first = 118 if close_place else 108
-                for y in np.linspace(first / 1000, end / 1000, (end - first) // 2 + 1):
-                    if brace_enabled:
-                        brace(max(.218, .244 - (y - .116)), .012)
-                    move(push(y, .012), 0., 3, 'push')
-                if brace_enabled:
-                    for mm in range(1, 9):
-                        brace((218 + mm) / 1000, .012)
-                        move(push(.158 - mm / 1000, .012), 0., 3, 'soft')
-                move(push(.112, .012), 0., 24, 'back')
-                for iteration in range(limit + 1):
-                    readings.append(seam_pixels(front(shift)))
-                    end = next_stop(readings, end)
-                    if iteration == limit or end is None:
-                        break
-                    for y, ticks in stroke(end):
-                        move(push(y, .012), 0., ticks, 'nudge')
-                if brace_enabled:
-                    for mm in range(228, 245, 2):
-                        brace(mm / 1000, .012)
-                        move(push(.112, .012), 0., 3, 'unbrace')
-                    brace(.244, .079)
-                move(push(.112, .079), 0., 24, 'clear_push')
-                if brace_enabled:
-                    u[:6] = SWAP_PARK[:6]
-            move(SWAP_PARK[sl][:5], 1.0, 65, 'park')
-        move(SWAP_PARK[sl][:5], 1.0, 35, 'hold')
-    except RuntimeError as exc:
+        motion = plan(arms, origins, lambda c, d: detect(c, d, shift), measure,
+                      readings, recorded=view is not None, offset=offset, h=h,
+                      gap=gap, push_enabled=push_enabled, close_place=close_place,
+                      brace_enabled=brace_enabled, limit=limit, delta=delta)
+        for u, sl, n, label in motion:
+            a, im = call('step', u=u, n=n, movie=movie)
+            frames.extend(im)
+            t += n
+            events.append([t, label, round(a['q'][sl][-1], 3)])
+            if a['stop']:
+                raise RuntimeError('collision')
+    except (RuntimeError, ValueError) as exc:
         print(exc)
     result = call('finish')[0]
     log = result['log']
@@ -175,6 +108,7 @@ def attempt(seed, movie):
         return np.round(np.r_[1000 * (a[:2] - b[:2]), np.degrees(np.arctan2(a[4], a[3])), np.degrees(np.arctan2(-b[4], -b[3]))], 2)
     print(seed, len(log), log[-1][3:], measures(log[-1][0]), flush=True)
     return dict(seed=seed, readings=readings, shift=shift, delta=delta.tolist(), events=events, initial=points, trace=log, hits=result["hits"])
+proc = subprocess.Popen([sys.executable, '-u', str(script), str(stack_urdf()), *friction], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=dict(os.environ, TRIANGLE_VIEW=name or '', PYTHONPATH=str(Path.cwd())))
 try:
     cfg = call('init')[0]
     globals().update(cfg)

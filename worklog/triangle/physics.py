@@ -1,3 +1,4 @@
+import os
 import sys, json, io
 from pathlib import Path
 out = sys.stdout.buffer
@@ -31,7 +32,7 @@ def prism(self, name, color):
     self.scene.add_entity(o)
     return (o, b)
 SortEnv._make_cube = prism
-e = SortEnv(urdf=Path(sys.argv[1]), render_mode='rgb_array')
+e = SortEnv(urdf=Path(sys.argv[1]), render_mode='rgb_array', front_profile=os.getenv('TRIANGLE_VIEW') or None)
 
 if len(sys.argv) > 2:
     mu = float(sys.argv[2])
