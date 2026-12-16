@@ -88,8 +88,8 @@
     <nav aria-label="Project links">
       <a href="#results">Results</a>
       <a href="#next">Next work</a>
-      <a href="track1_guide.html">Assignment guide</a>
-      <a href="README.md">Run instructions</a>
+      <a href="../../track1_guide.html">Assignment guide</a>
+      <a href="../../README.md">Run instructions</a>
     </nav>
   </div>
   <main>
@@ -104,11 +104,11 @@
         </dl>
       </div>
       <figure>
-        <img id="lift-view" src="runs/lift-rgb-20261124/seed_100/final_front.png" width="640" height="480" alt="Simulated SO-101 gripping the red cube above the outlined tabletop">
+        <img id="lift-view" src="../../runs/lift-rgb-20261124/seed_100/final_front.png" width="640" height="480" alt="Simulated SO-101 gripping the red cube above the outlined tabletop">
         <figcaption>
           <span>Front-camera run · Seed 100</span>
           <button type="button" id="replay" hidden>Play attempt</button>
-          <noscript><a href="runs/lift-rgb-20261124/seed_100/attempt.gif">Open animation</a></noscript>
+          <noscript><a href="../../runs/lift-rgb-20261124/seed_100/attempt.gif">Open animation</a></noscript>
         </figcaption>
       </figure>
     </header>
@@ -145,19 +145,19 @@
       </div>
       <p>The first gripper settings pushed the cube forward during closure. Lower torque and damping, together with smaller changes between joint targets, reduced that motion. The final scripted batch also reproduced all 20 successes without rendering.</p>
       <p class="note">The RGB trials used an axis-aligned cube, a fixed calibrated camera, and a pinhole image model under simulated lighting. Real-camera calibration and robot testing are pending.</p>
-      <p class="sources"><a href="worklog/2026-11-24.md">Experiment log</a> · <a href="runs/lift-scripted-20261124/metrics.json">Scripted trials</a> · <a href="runs/lift-rgb-20261124/metrics.json">RGB trials</a></p>
+      <p class="sources"><a href="../../worklog/2026-11-24.md">Experiment log</a> · <a href="../../runs/lift-scripted-20261124/metrics.json">Scripted trials</a> · <a href="../../runs/lift-rgb-20261124/metrics.json">RGB trials</a></p>
     </section>
 
     <section id="next" aria-labelledby="remaining">
       <h2 id="remaining">What’s next</h2>
-      <p><strong>Midterm report.</strong> Use a rendered frame and the two measured counts. The course brief also asks for the team members, implemented method and remaining timeline. <a href="project_announcement.pdf#page=1">Midterm requirements</a></p>
+      <p><strong>Midterm report.</strong> Use a rendered frame and the two measured counts. The course brief also asks for the team members, implemented method and remaining timeline. <a href="../../project_announcement.pdf#page=1">Midterm requirements</a></p>
       <ul class="pending">
         <li><strong>Stack and Sort.</strong> The scripted Stack controller places red on green. The Sort controller uses both arms in sequence to move green left and red right. <a href="stack_progress.html">Stack results</a> · <a href="sort_progress.html">Sort results</a></li>
         <li><strong>Learning and robot testing, provisional.</strong> Inspect the course demonstrations once available. ACT remains a candidate for learning from them. Confirm the official runner’s joint order, camera inputs and action cadence before real-robot testing. <a href="https://tonyzhaozh.github.io/aloha/">ACT project</a></li>
       </ul>
     </section>
   </main>
-  <footer>Implementation <code>492f452</code> · <a href="README.md">Setup and reproducibility</a></footer>
+  <footer>Implementation <code>492f452</code> · <a href="../../README.md">Setup and reproducibility</a></footer>
 </div>
 <script>
   const button = document.querySelector("#replay");

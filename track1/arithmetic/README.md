@@ -235,7 +235,7 @@ $seeds = 200..219
 
 ## Original board
 
-See the [timed trials](../../worklog/2026-12-14-arithmetic.csv) and the [repository setup](../../README.md#setup). Use the local course URDF and meshes with the project Python environment. The physical evaluator needs SAPIEN offscreen rendering. No training or checkpoint is required.
+See the [timed trials](../../worklog/results/2026-12-14-arithmetic.csv) and the [repository setup](../../README.md#setup). Use the local course URDF and meshes with the project Python environment. The physical evaluator needs SAPIEN offscreen rendering. No training or checkpoint is required.
 
 Run from the repository root in PowerShell.
 
@@ -278,4 +278,4 @@ foreach ($layout in 'grid','scatter','occupied','crowded') {
 * `grid` keeps the original cell centers. `scatter` adds independent uniform offsets of ±5 mm per axis and ±6° yaw. `occupied` moves two random starting blocks to the answer slots, leaving two storage cells vacant. `crowded` combines both changes. `pairs` samples four gaps of 49–51 mm center to center along y, in place of the original 62 mm pitch within each pair. The cells and printed faces stay identifiable. The turn area starts empty. A separate random stream keeps layout perturbations independent of the hidden mapping.
 * All controllers now check the measured front RGB centers before starting a flip. A neighbor less than 33 mm away along x and 0–59 mm in the positive y direction can interfere with the moving jaw. A perpendicular pick and placement back at the nominal center can restore room. This counts as a transfer with identical source and destination and `reseat: true` in the event record. The arm stops if that correction fails.
 * `--methods clearance` uses the same placement search as `planned`. It checks whether an unseen blocker can be inspected first because it is also a required letter or an untested candidate during a digit search. If that flip is clear, it changes the order. Otherwise it uses the same repositioning action as the other methods. It has no access to the scoring key or later prompts. The local clearance test only models the calibrated lateral pinch.
-* `track1.arithmetic.check` also compares the orderings on 100 seeds per mapping with perfect observations and exact placements. Its cost estimate uses 1,048 ticks per flip and 400 per transfer. Only `track1.arithmetic.evaluate` measures simulated arm time. See the [layout experiment](../../worklog/2026-12-14-arithmetic-layouts.csv).
+* `track1.arithmetic.check` also compares the orderings on 100 seeds per mapping with perfect observations and exact placements. Its cost estimate uses 1,048 ticks per flip and 400 per transfer. Only `track1.arithmetic.evaluate` measures simulated arm time. See the [layout experiment](../../worklog/results/2026-12-14-arithmetic-layouts.csv).

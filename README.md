@@ -1,26 +1,23 @@
 # SO-101 Track 1
 
-**[Stack V2 三种策略对比与配置](worklog/2026-12-16-stack-modes.md)** · [配对结果](worklog/robust/stack-modes.csv)
+## 上机入口
 
-**[12 月 16 日三项同条件测试与实机限制](worklog/2026-12-16-camera.md)** · [腕相机安装对照](worklog/stack-rigid/wrist.html) · [三项仿真数据](worklog/stack-rigid/tasks.csv)
+使用课程 Console V2 的 **Normalized** 模式。先确认相机、关节映射、任务选择和现场实测标定。离线测试配置不能用于真机。
 
-**[Stack 几何法对照实验 · 逐局结果和视频](worklog/stack-rigid/results.html)** · [Reproduce the recorded-view tests](worklog/stack-rigid/README.md) · [Full withdrawal and camera perturbations](worklog/2026-12-15-stack-stability.md)
+| 任务 | 策略文件 | 上机准备 |
+|---|---|---|
+| Lift · 右臂举起 | [lift_sort_v2_policy.py](lift_sort_v2_policy.py) | [单臂配置](worklog/lift-sort-v2/quickstart.md) |
+| Stack · 红叠绿 | [stack_v2_policy.py](stack_v2_policy.py) | [启动与录像](worklog/stack-v2/quickstart.md) · [三种模式](worklog/2026-12-16-stack-modes.md) |
+| Sort · 双臂分类 | [lift_sort_v2_policy.py](lift_sort_v2_policy.py) | [双臂配置](worklog/lift-sort-v2/quickstart.md) |
 
-**[Swap V2](worklog/2026-12-15-swap-v2.md)** | Paired simulation trials, console checks and hardware handoff
+Stack 推荐先用 `stack_mode="geometry"` 和实测标定生成的 robust 配置。最近一轮固定朝向 50/50，综合扰动 44/50，均为仿真。[逐场对照](worklog/robust/stack-modes.csv)
 
-**[Sequential dual-arm Swap](worklog/2026-12-15-swap.md)** | Simulation results, MP4 replay commands and hardware assumptions
+## 自定义任务
 
-**Word arithmetic in simulation** · [Timed trials](worklog/2026-12-14-arithmetic.csv) · [Run the sequential task](track1/arithmetic/README.md)
+- **[Mirror Relay · 双臂镜像接力](track1/relay/)** 是新提案，含交互示意和离线判分测试，尚未上机。
+- 已有方案包括 [双臂 Swap](worklog/2026-12-15-swap-v2.md)、[字母拼词](track1/spell/) 和 [数字运算](track1/arithmetic/)。上机前需确认课程方批准和可用接口。
 
-**[Stack V2 现场速查 · 启动、双路录像、检查与标注](worklog/stack-v2/quickstart.md)** · [Recording tests](worklog/2026-12-14-stack-record.md)
-
-[December 14 Stack V2 normalized policy](stack_v2_policy.py) · [Console setup](worklog/stack-v2/index.html) · [Offline tests](worklog/2026-12-14-stack-v2.md)
-
-[December 13 Stack geometry results](worklog/stack-calibration/results.html) · [Reproduction and validation](worklog/stack-calibration/README.md) · [Real demonstration replay](worklog/stack-calibration/real-data.md)
-
-Lift, Stack and Sort are implemented. See the [course guide](track1_guide.html) and the simulation results for [Lift](track1_plan.html), [Stack](stack_progress.html) and [Sort](sort_progress.html).
-
-The [December 5 verification log](worklog/2026-12-05.md) records a rerun of all six baselines and the course data audit.
+[实验索引](worklog/README.md) · [课程指南](track1_guide.html) · [仿真入门](#setup) · [中期报告](midterm/README.md)
 
 ## Setup
 
@@ -61,7 +58,7 @@ Stack reuses the right-arm scene and joint interface. Both 3 cm cubes start flat
 
 The scripted collector grasps the red cube, estimates its offset relative to the gripper from simulator poses, and solves a new placement pose above the green cube. It lowers the red cube, opens the jaws and retreats. The evaluator requires red-on-green contact, green-on-table contact and no gripper contact during a stable 0.5-second window. The horizontal centre error must be at most 4 mm, vertical separation must be within 2 mm of 30 mm, and each cube must be within 8° of upright. The speed limits are 15 mm/s and 0.20 rad/s. Each trial reports both initial and final cube positions, centre and height errors, and outcome.
 
-Stack now defaults to a 0.64 N·m gripper torque limit and 700 control steps. The midterm used 0.16 N·m and 420 steps. `track1.evaluate_stack` stops when the stable window first passes. The [geometry benchmark](worklog/stack-calibration/README.md) continues through the remaining commands and scores the final state. See the [December 14 comparison](worklog/2026-12-14-stack-audit.csv) for matched runs across three controller revisions.
+Stack now defaults to a 0.64 N·m gripper torque limit and 700 control steps. The midterm used 0.16 N·m and 420 steps. `track1.evaluate_stack` stops when the stable window first passes. The [geometry benchmark](worklog/stack-calibration/README.md) continues through the remaining commands and scores the final state. See the [December 14 comparison](worklog/results/2026-12-14-stack-audit.csv) for matched runs across three controller revisions.
 
 By default, Stack uses simulator cube poses. Add `--front-rgb` to evaluate the camera controller with front and wrist RGB and joint readings.
 
@@ -71,7 +68,7 @@ To run the improved geometric controller with the rectified camera profile estim
 .venv/Scripts/python.exe -m track1.evaluate_stack --front-rgb --front-profile stack --seeds (100..119) --out runs/stack-recorded-view
 ```
 
-This profile enables wrist tracking, a per-episode cross-view correction and one initial survey if needed. Add `--no-rescan-home` for the passive occlusion fit. Add `--no-occlusion-tracking` as well for the previous no-survey method. The above command uses ordinary resets. The [paired stress tests](worklog/stack-rigid/README.md) add rotation, camera errors, JPEG encoding and arm joint quantization. Neither simulated survey nor passive wrist-occlusion fitting is enabled on the physical console.
+This profile enables wrist tracking, a per-episode cross-view correction and one initial survey if needed. Add `--no-rescan-home` for the passive occlusion fit. Add `--no-occlusion-tracking` as well for the previous no-survey method. The above command uses ordinary resets. The [paired stress tests](worklog/stack-rigid/README.md) add rotation, camera errors, JPEG encoding and arm joint quantization. The simulated survey is disabled on the physical console. The robust geometry configuration can use passive occlusion fitting.
 
 Optional pickup and pre-release feedback, paired disturbance examples and hardware limitations are documented in [Stack visual feedback](worklog/stack-feedback/README.md).
 
