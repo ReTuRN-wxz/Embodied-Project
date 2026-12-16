@@ -131,7 +131,10 @@ class CameraStack(FrontPolicy):
         axis[major] = np.sign(xy[major])
         axis = Rotation.from_euler("z", yaw).apply(axis)
         target_xy = xy - self.pickup_offset_m * axis[:2]
-        for tilt in (0, -10, 10):
+        # Near the reach limit, try a shallow outward lean before the 10°
+        # fallback. A large lean can compress the jaws outside the demo band.
+        tilts = (0, 5, 8, -10, 10) if self.rigid_tracking else (0, -10, 10)
+        for tilt in tilts:
             approach, err = self._solve([*target_xy, 0.080], HOME[:5], tilt, axis)
             if err > 0.010:
                 continue
