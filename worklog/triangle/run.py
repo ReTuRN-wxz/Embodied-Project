@@ -32,6 +32,8 @@ def detect(color, d):
         raise RuntimeError('vision')
     return est
 
+push_enabled = "--push" in sys.argv[7:]
+
 def attempt(seed, movie):
     rng = np.random.default_rng(seed)
     points = {c: [rng.uniform(0.19, 0.23), 0.179 + d * rng.uniform(0.09, 0.135), 0 if d == 1 else np.pi] for c, d in [('red', 1), ('green', -1)]}
@@ -73,15 +75,31 @@ def attempt(seed, movie):
             move(ik(x, y, h), 0.0, 28, 'close')
             move(ik(x, y, 0.075), 0.0, 30, 'lift')
             move(ik(gx, gy, 0.075), 0.0, 50, 'carry')
-            z = h + (0.002 if d == 1 else 0.032)
+            z = h + (0.002 if d == 1 or push_enabled else 0.032)
             move(ik(gx, gy, z), 0.0, 40, 'lower')
             move(ik(gx, gy, z), 0.28, 20, 'release')
             move(ik(gx, gy, 0.075), 0.45, 30, 'up')
+            if push_enabled and side == 'right':
+                # Close above the table. Pinch along X so the side of the
+                # fingers faces +Y. The waypoint height refers to the URDF tip.
+                def push(y, z):
+                    pose, err = arm._solve([.202, y, z], HOME[:5], 0, np.array([1., 0., 0.]))
+                    if err > .002:
+                        raise RuntimeError('push IK ' + str(err))
+                    return pose
+
+                move(push(.107, .079), 0., 30, 'prepare')
+                move(push(.107, .012), 0., 28, 'behind')
+                for y in np.linspace(.108, .162, 28):
+                    move(push(y, .012), 0., 3, 'push')
+                move(push(.112, .012), 0., 24, 'back')
+                move(push(.112, .079), 0., 24, 'clear_push')
             move(SWAP_PARK[sl][:5], 1.0, 65, 'park')
         move(SWAP_PARK[sl][:5], 1.0, 35, 'hold')
     except RuntimeError as exc:
         print(exc)
-    log = call('finish')[0]['log']
+    result = call('finish')[0]
+    log = result['log']
     if movie:
         dest = root / sys.argv[1]
         dest.mkdir(exist_ok=True)
@@ -92,7 +110,7 @@ def attempt(seed, movie):
         a, b = [np.array(pos[c]) for c in ['red', 'green']]
         return np.round(np.r_[1000 * (a[:2] - b[:2]), np.degrees(np.arctan2(a[4], a[3])), np.degrees(np.arctan2(-b[4], -b[3]))], 2)
     print(seed, len(log), log[-1][3:], measures(log[-1][0]), flush=True)
-    return dict(seed=seed, events=events, initial=points, trace=log)
+    return dict(seed=seed, events=events, initial=points, trace=log, hits=result["hits"])
 try:
     cfg = call('init')[0]
     globals().update(cfg)
@@ -102,7 +120,7 @@ try:
     offset, h, gap = [float(x) / 1000 for x in sys.argv[2:5]]
     with (root / (sys.argv[1] + '.jsonl')).open('x') as f:
         for seed in range(int(sys.argv[6]), int(sys.argv[6]) + int(sys.argv[5])):
-            print(json.dumps(attempt(seed, len(sys.argv) > 7)), file=f, flush=True)
+            print(json.dumps(attempt(seed, 'video' in sys.argv[7:])), file=f, flush=True)
 finally:
     proc.stdin.close()
     proc.wait()

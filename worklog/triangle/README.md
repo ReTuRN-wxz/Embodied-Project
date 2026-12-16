@@ -41,3 +41,38 @@ python worklog/triangle/run.py demo 26 28 0 1 0 video
 ```
 
 Next test a supported release away from the seam and a short table-level push.
+
+## Single-arm push follow-up · 2026-12-16
+
+Base e3552fd plus this change. Same scoring, geometry, software and 30
+fixed-heading layouts as the direct-release pilot. Only the transfer and
+finish differ. The front RGB fit still determines the pickups. The push
+uses predefined waypoints without seam feedback. Simulator poses and
+contact histories are scored after execution. No hardware commands.
+
+Both arms release low (30 mm URDF frame height), with a nominal 29 mm gap.
+Left parks. Right closes above the table, turning the pinch axis to +X.
+It descends behind the green apex and sweeps the fixed finger side along
++Y in 28 increments, then backs away before lifting. Reference height
+12 mm is a model coordinate, not physical clearance. Red is free to move.
+The low 5 mm development variant hit the table and was discarded.
+
+[Paired results](push.csv) on seeds 100–129. 23/30 vs 11/30. Fifteen gains,
+three regressions. Six failures above 3 mm gap, one above 4 mm longitudinal
+offset. Median gap 29.145 mm before the push and 1.46 mm after withdrawal.
+No detected right arm/table contact during the push or inter-arm collision
+in these 30 runs. Development seeds 0–4 were separate. The initial orientation
+and friction are fixed. Do not infer real robot clearance or success.
+
+Use the setup above, then run from the repo root.
+
+```sh
+PYTHONPATH=. python worklog/triangle/run.py push30 26 28 28 30 100 --push
+PYTHONPATH=. python worklog/triangle/score.py push30
+```
+
+Local runs/push/p1*.jsonl used identical targets batched over SSH.
+The local runner sends the sweep one waypoint at a time. The seed 0
+recording adds an observer camera for video only. Local full.mp4 and
+slow.mp4 under runs/push show a 28.8 mm gap closing to 0.31 mm.
+Next test visual remeasurement after withdrawal before a second push.

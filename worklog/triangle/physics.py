@@ -65,6 +65,7 @@ for line in sys.stdin:
     if op == 'reset':
         e.reset(seed=a['seed'], options=a['points'])
         log = []
+        hits = []
         fault = ''
         lift = set()
         ans = dict(q=q())
@@ -78,6 +79,8 @@ for line in sys.stdin:
                 e.scene.step()
                 pairs = set(e._active_contacts())
                 for pair in pairs:
+                    if ('green_cube' in pair or 'table' in pair) and any(x.startswith('right_') for x in pair):
+                        hits.append([len(log), sorted(pair)])
                     if any((x.startswith('left_') for x in pair)) and any((x.startswith('right_') for x in pair)):
                         fault = 'arm_contact'
                 for side, c in [('left', 'red'), ('right', 'green')]:
@@ -92,7 +95,7 @@ for line in sys.stdin:
                 break
         ans = dict(q=q(), stop=bool(fault))
     if op == 'finish':
-        ans = dict(log=log)
+        ans = dict(log=log, hits=hits)
     ans['sizes'] = list(map(len, parts))
     out.write((json.dumps(ans, default=lambda x: np.asarray(x).tolist()) + '\n').encode())
     for part in parts:
