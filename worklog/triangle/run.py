@@ -26,6 +26,10 @@ from track1.front_cube import FrontCubeLocator
 from worklog.triangle.feedback import register, seam_pixels, next_stop, stroke
 
 options = sys.argv[7:]
+push_enabled = "--push" in options
+close_place = '--close-place' in options
+if close_place and not push_enabled:
+    raise ValueError('--close-place requires --push')
 biased = '--bias' in options
 align = '--register' in options
 limit = next((int(a.split('=')[1]) for a in options if a.startswith('--corrections=')), 0)
@@ -48,7 +52,7 @@ def detect(color, d, shift):
         raise RuntimeError('vision')
     return est
 
-push_enabled = "--push" in sys.argv[7:]
+
 
 def attempt(seed, movie):
     noise = np.random.default_rng([seed, 572])
@@ -97,8 +101,10 @@ def attempt(seed, movie):
             move(ik(gx, gy, 0.075), 0.0, 50, 'carry')
             z = h + (0.002 if d == 1 or push_enabled else 0.032)
             move(ik(gx, gy, z), 0.0, 40, 'lower')
-            move(ik(gx, gy, z), 0.28, 20, 'release')
-            move(ik(gx, gy, 0.075), 0.45, 30, 'up')
+            # Limit jaw travel near the stationary red prism.
+            narrow = close_place and side == 'right'
+            move(ik(gx, gy, z), 0.20 if narrow else 0.28, 20, 'release')
+            move(ik(gx, gy, 0.075), 0.24 if narrow else 0.45, 30, 'up')
             if push_enabled and side == 'right':
                 # Close above the table. Pinch along X so the side of the
                 # fingers faces +Y. The waypoint height refers to the URDF tip.
@@ -108,9 +114,10 @@ def attempt(seed, movie):
                         raise RuntimeError('push IK ' + str(err))
                     return pose
 
-                move(push(.107, .079), 0., 30, 'prepare')
-                move(push(.107, .012), 0., 28, 'behind')
-                for y in np.linspace(.108, .162, 28):
+                start = .117 if close_place else .107
+                move(push(start, .079), 0., 30, 'prepare')
+                move(push(start, .012), 0., 28, 'behind')
+                for y in np.linspace(.118 if close_place else .108, .162, 23 if close_place else 28):
                     move(push(y, .012), 0., 3, 'push')
                 move(push(.112, .012), 0., 24, 'back')
                 end = 162
@@ -146,6 +153,8 @@ try:
     hi = np.array(hi)
     arms = {s: LocalMotion(stack_urdf(), s, sl, dict(front_K=k, front_from_base=ex, wrist_K=wrist), lo[sl], hi[sl]) for s, sl in [('left', slice(0, 6)), ('right', slice(6, 12))]}
     offset, h, gap = [float(x) / 1000 for x in sys.argv[2:5]]
+    if close_place and gap != .014:
+        raise ValueError('--close-place uses a 14 mm green offset (15 mm total)')
     with (root / (sys.argv[1] + '.jsonl')).open('x') as f:
         for seed in range(int(sys.argv[6]), int(sys.argv[6]) + int(sys.argv[5])):
             print(json.dumps(attempt(seed, 'video' in sys.argv[7:])), file=f, flush=True)

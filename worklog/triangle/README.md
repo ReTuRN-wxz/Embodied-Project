@@ -113,3 +113,27 @@ Run from the repo root, varying --corrections=0/1/2 and omitting
 PYTHONPATH=. python worklog/triangle/run.py aligned2 26 28 28 24 300 --push --bias --register --corrections=2
 PYTHONPATH=. python worklog/triangle/score.py aligned2
 ```
+
+## Close placement before side pushing · 2026-12-16
+
+On development seeds 200–207, reducing nominal separation to 11 mm
+with the original release displaced the red prism by 31.8 mm in seed 200.
+A narrower green release and withdrawal (0.20 and 0.24 jaw commands)
+with 15 mm nominal separation passed 8/8. Red is 1 mm above the common
+Y reference and green 14 mm below it. The closed right hand starts at
+Y=117 mm and sweeps to 162 mm. The feedback rules are unchanged.
+
+[Paired results](close.csv) on fresh seeds 400–423 with identical initial
+placements, image translations and release offsets. Original passed 19/24,
+close passed 24/24. Mean absolute endpoint gaps at tick 695 were 29.49
+and 15.49 mm, falling to 2.26 and 1.21 mm at the end. Neither sweep
+logged table contact. These are combined changes, tested with fixed
+starting orientations and simulated friction only. Video seed 203 is a
+development example, excluded from the comparison. Runs used the batched
+physics worker. To repeat with the single-host runner use
+
+```sh
+PYTHONPATH=. python worklog/triangle/run.py original24 26 28 28 24 400 --push --bias --register --corrections=2
+PYTHONPATH=. python worklog/triangle/run.py close24 26 28 14 24 400 --push --bias --register --corrections=2 --close-place
+PYTHONPATH=. python worklog/triangle/score.py original24 close24
+```
