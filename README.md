@@ -14,8 +14,8 @@ Stack 推荐先用 `stack_mode="geometry"` 和实测标定生成的 robust 配�
 
 ## 自定义任务
 
-- **[Mirror Relay · 双臂镜像接力](track1/relay/)** 是新提案，含交互示意和离线判分测试，尚未上机。
-- 已有方案包括 [双臂 Swap](worklog/2026-12-15-swap-v2.md)、[字母拼词](track1/spell/) 和 [数字运算](track1/arithmetic/)。上机前需确认课程方批准和可用接口。
+- **[三方块中心对称](track1/symmetry/)** 是当前提案，含交互示意、仿真环境、RGB 策略与离线测试，尚未完成物理验证。
+- 备选方案包括 [双臂镜像接力](track1/relay/)、[双臂 Swap](worklog/2026-12-15-swap-v2.md)、[字母拼词](track1/spell/) 和 [数字运算](track1/arithmetic/)。上机前需确认课程方批准和可用接口。
 
 [实验索引](worklog/README.md) · [课程指南](track1_guide.html) · [仿真入门](#setup) · [中期报告](midterm/README.md)
 

@@ -8,7 +8,8 @@
 | Stack 远端抓取修正 | [修改前后](2026-12-16-stack-reach.md) |
 | V2 标定与鲁棒性 | [三任务](2026-12-16-robust.md) · [相机位姿](2026-12-16-camera.md) |
 | 旧版实验表格 | [历史 CSV](results/) · 两份种子表留在原目录，复现实验命令不变 |
-| 自定义任务 | [镜像接力](../track1/relay/) · [Swap](2026-12-15-swap-v2.md) · [拼词](results/2026-12-14-spell-guarded.csv) · [运算](../track1/arithmetic/) |
+| 当前提案 | [三方块中心对称](../track1/symmetry/) |
+| 备选任务 | [镜像接力](../track1/relay/) · [Swap](2026-12-15-swap-v2.md) · [拼词](results/2026-12-14-spell-guarded.csv) · [运算](../track1/arithmetic/) |
 
 ## 历史页面与复现资料
 
