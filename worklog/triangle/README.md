@@ -137,3 +137,20 @@ PYTHONPATH=. python worklog/triangle/run.py original24 26 28 28 24 400 --push --
 PYTHONPATH=. python worklog/triangle/run.py close24 26 28 14 24 400 --push --bias --register --corrections=2 --close-place
 PYTHONPATH=. python worklog/triangle/score.py original24 close24
 ```
+
+## Table friction sensitivity · 2026-12-16
+
+[Results](friction.csv) for close placement on seeds 400–411 with bias,
+registration and two allowed corrections. The default table material
+(new) reported 0.30 static and dynamic friction. Replacing the table
+collision shape material after scene construction with PhysxMaterial(mu,
+mu, 0) reproduced the default at 0.30 (mid, same seeds, not extra trials).
+At 0.15 (half) and 0.05 (ice), 10/12 passed in each case vs 12/12.
+The block material stayed at 1.15/1.0. These are material parameters,
+not measured pair friction. The separate both stress test also changed
+the prism material to 0.05/0.05, affecting finger contacts (11/12).
+
+Red motion is net XY displacement of its long-edge midpoint from tick 695
+to finish. In half 410 red was already misplaced before pushing. In half
+411 red moved 14.83 mm. In ice 407 and 409 the seam closed but tangential
+offset exceeded 4 mm. The current score does not bound global drift.
