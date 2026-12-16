@@ -7,9 +7,9 @@
 | Stack 三种控制器，同场景对比 | [配置和结果](2026-12-16-stack-modes.md) · [逐场数据](robust/stack-modes.csv) |
 | Stack 远端抓取修正 | [修改前后](2026-12-16-stack-reach.md) |
 | V2 标定与鲁棒性 | [三任务](2026-12-16-robust.md) · [相机位姿](2026-12-16-camera.md) |
-| 旧版实验表格 | [历史 CSV](results/) · 两份种子表留在原目录，复现实验命令不变 |
+| 旧版实验表格 | [历史 CSV](results/) |
 | 当前提案 | [三方块中心对称](../track1/symmetry/) |
-| 备选任务 | [镜像接力](../track1/relay/) · [Swap](2026-12-15-swap-v2.md) · [拼词](results/2026-12-14-spell-guarded.csv) · [运算](../track1/arithmetic/) |
+| 备选任务 | [双臂 Swap](2026-12-15-swap-v2.md) |
 
 ## 历史页面与复现资料
 
@@ -22,8 +22,6 @@
 **[Swap V2](2026-12-15-swap-v2.md)** | Paired simulation trials, console checks and hardware handoff
 
 **[Sequential dual-arm Swap](2026-12-15-swap.md)** | Simulation results, MP4 replay commands and hardware assumptions
-
-**Word arithmetic in simulation** · [Timed trials](results/2026-12-14-arithmetic.csv) · [Run the sequential task](../track1/arithmetic/README.md)
 
 **[Stack V2 现场速查 · 启动、双路录像、检查与标注](stack-v2/quickstart.md)** · [Recording tests](2026-12-14-stack-record.md)
 
