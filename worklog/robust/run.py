@@ -131,6 +131,11 @@ def setup(args, bus, adapter, view):
         cfg.update(rigid_tracking=True, cross_view=True,
                    wrist_from_tip=nominal_wrist(stack_urdf()).tolist())
     cfg.update(auto_table=args.auto, visual_feedback=args.feedback)
+    if task == "stack":
+        cfg["stack_mode"] = args.stack_mode
+        if args.stack_mode == "feedback":
+            cfg.update(cross_view=False, rigid_tracking=False, visual_feedback=True,
+                       placement_feedback=True, auto_table=False)
     path = args.out / (view+"-offline.json")
     if not path.exists():
         path.write_text(json.dumps(cfg))
@@ -214,7 +219,10 @@ def episode(args, worker, bus, adapter, domain, seed):
     result = worker.call("finish")
     stable = bool(result["final"]["success"] and not note and not result["contact"])
     ctrl = p.controller if task == "stack" else p.arms["right"]
-    return dict(task=task, domain=domain, seed=seed, view=view, stable=stable, note=note,
+    return dict(stack_mode=getattr(p, "stack_mode", None),
+                placement_checks=len(getattr(ctrl, "placement_log", [])),
+                pickup_checks=len(getattr(ctrl, "feedback_log", [])),
+                task=task, domain=domain, seed=seed, view=view, stable=stable, note=note,
                 remaining=p.remaining, completed=getattr(p, "finished", getattr(p, "done", False)),
                 phase=p.phase, steps=steps, history=history, jaws=records,
                 correction=getattr(p, "table_fit", None), feedback=getattr(p, "adjustments", []),
@@ -236,7 +244,10 @@ def main():
     parser.add_argument("--raw", action="store_true", help="Warp front into the course lens before V2")
     parser.add_argument("--auto", action="store_true")
     parser.add_argument("--feedback", action="store_true")
+    parser.add_argument("--stack-mode", choices=("geometry", "feedback", "fusion"), default="geometry")
     args = parser.parse_args()
+    if args.task != "stack" and args.stack_mode != "geometry":
+        parser.error("--stack-mode applies only to Stack")
     args.out.mkdir(parents=True, exist_ok=False)
     (args.out/"args.json").write_text(json.dumps(vars(args), default=str))
     bus = Encoders(args.task)

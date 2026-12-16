@@ -15,4 +15,6 @@ GRIPPER_LINKS = {"gripper_link", "moving_jaw_so101_v1_link"}
 CUBE_HALF = 0.015
 LIFT_CLEARANCE = 0.05
 HOME = np.array([0., -0.45, 0.55, 0.55, 0., 1.0], dtype=np.float32)
+SWAP_PARK = np.tile(HOME, 2)
+SWAP_PARK[0], SWAP_PARK[6] = -0.50, 0.50
 TARGET_DELTA_LIMIT = np.array([0.05] * 5 + [0.035], dtype=np.float32)

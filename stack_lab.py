@@ -35,6 +35,9 @@ def tracking_copy(source, output, *, robust=False):
             validate(cfg[key])
         except (TypeError, ValueError) as exc:
             raise SystemExit(f"Invalid {key}. {exc}") from exc
+    if cfg.get("stack_mode") == "feedback" or any(cfg.get(k) for k in ("async_feedback", "outer_contours")):
+        raise SystemExit("Use a measured geometry calibration for tracking, not feedback settings")
+    cfg.setdefault("stack_mode", "fusion" if cfg.get("placement_feedback") else "geometry")
     cfg.update(rigid_tracking=True, cross_view=True)
     if robust:
         cfg.update(auto_table=True, visual_feedback=True)
@@ -68,8 +71,10 @@ def preflight(cfg, video):
     adapter.set_normalized_scales({"right_arm":np.r_[np.full(5,2200*360/4095/200), 1.]})
     active = adapter.policy.controller
     report_mount(cfg["urdf"], camera)
-    print("Stack settings", dict(cross_view=active.cross_view_calibration,
-                                 rigid_tracking=active.rigid_tracking, encoder_contact=active.encoder_contact,
+    print("Stack settings", dict(mode=adapter.policy.stack_mode, cross_view=active.cross_view_calibration,
+                                 rigid_tracking=getattr(active, "rigid_tracking", False),
+                                 encoder_contact=getattr(active, "encoder_contact", False),
+                                 placement_feedback=active.placement_feedback,
                                  auto_table=camera.get("auto_table", False), visual_feedback=active.visual_feedback))
     if video:
         rec.av.codec.Codec("libx264","w")

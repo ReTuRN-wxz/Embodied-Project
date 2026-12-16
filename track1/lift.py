@@ -229,6 +229,10 @@ class TabletopEnv(gym.Env):
         for joint, target in zip(self.joints, action, strict=True):
             joint.set_drive_target(float(target))
 
+    def _advance_physics(self):
+        for _ in range(self.config.substeps):
+            self.scene.step()
+
     def step(self, action):
         if self._done:
             raise gym.error.ResetNeeded("Call reset() before starting another episode")
@@ -240,8 +244,7 @@ class TabletopEnv(gym.Env):
         # the reference the drives are trying to hold.
         self._targets += np.clip(action - self._targets, -self._target_delta, self._target_delta)
         self._set_targets(self._targets)
-        for _ in range(self.config.substeps):
-            self.scene.step()
+        self._advance_physics()
         self.steps += 1
         info = self._diagnostics()
         self._held_steps = self._held_steps + 1 if self._satisfies_task(info) else 0

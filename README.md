@@ -1,8 +1,14 @@
 # SO-101 Track 1
 
+**[Stack V2 三种策略对比与配置](worklog/2026-12-16-stack-modes.md)** · [配对结果](worklog/robust/stack-modes.csv)
+
 **[12 月 16 日三项同条件测试与实机限制](worklog/2026-12-16-camera.md)** · [腕相机安装对照](worklog/stack-rigid/wrist.html) · [三项仿真数据](worklog/stack-rigid/tasks.csv)
 
 **[Stack 几何法对照实验 · 逐局结果和视频](worklog/stack-rigid/results.html)** · [Reproduce the recorded-view tests](worklog/stack-rigid/README.md) · [Full withdrawal and camera perturbations](worklog/2026-12-15-stack-stability.md)
+
+**[Swap V2](worklog/2026-12-15-swap-v2.md)** | Paired simulation trials, console checks and hardware handoff
+
+**[Sequential dual-arm Swap](worklog/2026-12-15-swap.md)** | Simulation results, MP4 replay commands and hardware assumptions
 
 **Word arithmetic in simulation** · [Timed trials](worklog/2026-12-14-arithmetic.csv) · [Run the sequential task](track1/arithmetic/README.md)
 
@@ -66,6 +72,8 @@ To run the improved geometric controller with the rectified camera profile estim
 ```
 
 This profile enables wrist tracking, a per-episode cross-view correction and one initial survey if needed. Add `--no-rescan-home` for the passive occlusion fit. Add `--no-occlusion-tracking` as well for the previous no-survey method. The above command uses ordinary resets. The [paired stress tests](worklog/stack-rigid/README.md) add rotation, camera errors, JPEG encoding and arm joint quantization. Neither simulated survey nor passive wrist-occlusion fitting is enabled on the physical console.
+
+Optional pickup and pre-release feedback, paired disturbance examples and hardware limitations are documented in [Stack visual feedback](worklog/stack-feedback/README.md).
 
 ## Run Sort
 

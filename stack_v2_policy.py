@@ -1,4 +1,5 @@
 """Select this file in Track 1 Console V2, Stack, Normalized."""
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import json
 import os
@@ -30,10 +31,14 @@ class DummyPolicy:
         self.reset()
 
     def reset(self):
+        if getattr(self, "worker", None) is not None:
+            self.worker.shutdown(wait=True, cancel_futures=True)
+        self.worker = self.pending = None
         if getattr(self, "plan", None) is not None:
             self.plan.close()
         self.normalized = False
         self.scale = self.plan = self.command = self.controller = None
+        self.table_fit = self.stack_mode = None
         self.phase = "ready"
         self.remaining = 0
         self.finished = False
@@ -63,8 +68,38 @@ class DummyPolicy:
                 max(profile["approach"], profile["release"]) <= 100
                 and type(profile["settle_steps"]) is int and 1 <= profile["settle_steps"] <= 30):
             raise ValueError("Invalid jaw calibration")
-        self.controller = ConsoleStack(os.getenv("STACK_V2_URDF") or stack_urdf(),
-                                       cfg, scale, SINGLE_LIMITS_DEG)
+        # Both historical configs use visual_feedback with different semantics.
+        # Robust geometry also specifies rigid_tracking or auto_table.
+        for key in ("visual_feedback", "placement_feedback", "async_feedback", "outer_contours",
+                    "cross_view", "rigid_tracking", "auto_table"):
+            if type(cfg.get(key, False)) is not bool:
+                raise ValueError(f"{key} must be a boolean")
+        legacy = any(cfg.get(k) for k in ("placement_feedback", "async_feedback", "outer_contours"))
+        legacy |= bool(cfg.get("visual_feedback") and not (cfg.get("rigid_tracking") or cfg.get("auto_table")))
+        mode = cfg.get("stack_mode", "feedback" if legacy else "geometry")
+        if mode not in ("geometry", "feedback", "fusion"):
+            raise ValueError("Unknown stack_mode")
+        backend = ConsoleStack
+        if mode == "feedback":
+            from track1.feedback_v2 import ConsoleStack as backend
+            if cfg.get("auto_table") or cfg.get("rigid_tracking"):
+                raise ValueError("Disable auto_table and rigid_tracking for feedback mode")
+            if "stack_mode" in cfg:
+                cfg.setdefault("visual_feedback", True)
+                cfg.setdefault("placement_feedback", True)
+        elif cfg.get("async_feedback") or cfg.get("outer_contours"):
+            raise ValueError("async_feedback and outer_contours require feedback mode")
+        elif mode == "geometry" and cfg.get("placement_feedback"):
+            raise ValueError("Select fusion for geometry with placement feedback")
+        self.controller = backend(os.getenv("STACK_V2_URDF") or stack_urdf(),
+                                  cfg, scale, SINGLE_LIMITS_DEG)
+        self.controller.placement_feedback = mode == "fusion" or (
+            mode == "feedback" and cfg.get("placement_feedback") is True)
+        self.stack_mode = mode
+        if cfg.get("async_feedback") is True:
+            if not self.controller.visual_feedback:
+                raise ValueError("async_feedback requires visual_feedback")
+            self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stack-rgb")
         self.controller.profile = profile
         self.controller.release_minimum = (hi + profile["release"]) / 2
         self.controller.settle_steps = profile["settle_steps"]
@@ -111,6 +146,35 @@ class DummyPolicy:
             print("Check calibration before running. Predicted gripper frame is below the modeled table.",
                   flush=True)
 
+    def _advance(self, q):
+        # Initial readiness and post-grasp logic stay synchronous. During
+        # open-jaw feedback, allow exactly one pending waypoint and keep
+        # sending the last command until the measurement has been consumed.
+        if self.worker is None or self.phase not in (
+                "approach", "descend", "visual_correct", "pickup_clear", "visual_reacquire"):
+            return next(self.plan, None)
+        if self.pending is None:
+            self.started = time.monotonic()
+            self.images = {v: self.images[v].copy() for v in ("front", "wrist")}
+            self.pending = self.worker.submit(next, self.plan, None)
+        if not self.pending.done():
+            return None
+        waypoint = self.pending.result()
+        self.pending = None
+        # Do not apply a late result or a correction based on a moved arm.
+        if time.monotonic() - self.started > .4 or np.max(abs(self.joints[:5] - q[:5])) > .025:
+            self.controller.feedback_log.append(dict(status="stale_plan"))
+            self.plan.close()
+            return None
+        return waypoint
+
+    def _encode_command(self):
+        degrees = np.r_[np.rad2deg(self.command[:5]), self.command[5]]
+        native = degrees_to_normalized(degrees, self.scale)
+        if self.stack_mode != "feedback":
+            self.controller.record_command(native)
+        return native
+
     def _predict(self, inputs):
         if self.scale is None:
             raise RuntimeError("Select Stack with Normalized enabled and supply V2 scales")
@@ -126,15 +190,20 @@ class DummyPolicy:
                 raise ValueError("Expected 640x480 RGB uint8 for both cameras")
         q = normalized_to_degrees(native, self.scale).astype(float)
         q[:5] = np.deg2rad(q[:5])
-        self.joints, self.images, self.reading = q, images, None
+        if self.pending is None:
+            self.joints, self.images, self.reading = q, images, None
         self.controller.record_width(q[5])
         if self.plan is None:
-            self.table_fit = self.controller.align_front(self.calibration, images["front"], "stack")
+            self.table_fit = None
+            if self.stack_mode != "feedback":
+                self.table_fit = self.controller.align_front(self.calibration, images["front"], "stack")
             self.command = q.copy()
             self.plan = self.controller.phases(self._observe)
         limit = np.r_[TARGET_DELTA_LIMIT[:5], 1.5]
         if self.remaining == 0 and not self.finished:
-            waypoint = next(self.plan, None)
+            waypoint = self._advance(q)
+            if self.pending is not None:
+                return self._encode_command()
             if waypoint is None:
                 self.finished = True
                 if self.phase == "ready":
@@ -160,7 +229,4 @@ class DummyPolicy:
             self.remaining -= 1
         elif self.hold is not None:
             self.command += np.clip(self.hold-self.command, -limit, limit)
-        degrees = np.r_[np.rad2deg(self.command[:5]), self.command[5]]
-        native = degrees_to_normalized(degrees, self.scale)
-        self.controller.record_command(native)
-        return native
+        return self._encode_command()

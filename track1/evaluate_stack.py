@@ -81,6 +81,11 @@ def run_attempt(env, controller, seed, options=None, media_dir=None, *, front_rg
 
 
 def main():
+    # Preserve the original visual feedback CLI as well as the geometry CLI.
+    import sys
+    if {"--visual-feedback", "--placement-feedback"}.intersection(sys.argv[1:]):
+        from track1.evaluate_feedback_stack import main as evaluate_feedback
+        return evaluate_feedback()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seeds", nargs="+", type=int, required=True)
     parser.add_argument("--render-seeds", nargs="+", type=int, default=[])

@@ -456,44 +456,17 @@ class CameraStack(FrontPolicy):
         if alignment is None:
             return
         reference, angles, actual = alignment
-        # Compare vertical joint tracking against the free-space baseline. A supported
-        # cube resists further descent; keep the jaws closed if this signal is absent.
-        free_lag = actual[2, 3] - self._support_height(angles)
-        if not np.isfinite(free_lag):
-            return
-        free_samples = [0.]
-        for millimetres in range(7, -11, -1):
-            angles, residual = self._vertical_target(reference, millimetres / 1000, angles)
-            if residual > 0.001:
+        if self.placement_feedback:
+            from track1.stack_place import place
+            self.placement_log = []
+            angles = yield from place(self, observe, alignment, green)
+            if angles is None:
                 return
-            yield Waypoint("seat", np.r_[angles, 0.0], 4)
-            joints = observe()["state"]["right_arm"]
-            if not self._has_grip(joints):
-                return
-            actual = self._tip(joints, origin)
-            lag = actual[2, 3] - self._support_height(angles) - free_lag
-            if not np.isfinite(lag):
-                return
-            if millimetres > 4:
-                free_samples.append(lag)
-                continue
-            if lag <= .0007:
-                continue
-            if self.settle_steps:
-                yield Waypoint("settle", np.r_[angles, 0.0], self.settle_steps)
-            joints = observe()["state"]["right_arm"]
-            if not self._has_grip(joints):
-                return
-            if self.rigid_tracking and self.settle_steps and millimetres > 0:
-                held_tip = self._tip(joints, origin)
-                settled = held_tip[2, 3] - self._support_height(angles) - free_lag
-                if not np.isfinite(settled):
-                    return
-                if temporary_resistance(millimetres, lag, settled, free_samples):
-                    continue
-            break
         else:
-            return
+            seated = yield from self._seat(observe, reference, angles, actual)
+            if seated is None:
+                return
+            angles = seated[0]
         if self.gradual_release:
             # Simulation jaw radians only. Keep the arm stationary while the
             # load transfers, then finish opening before lifting clear.
@@ -518,6 +491,54 @@ class CameraStack(FrontPolicy):
         if verdict["label"] == "offset":
             yield from self._reseat(observe, np.array(verdict["red_xy"]),
                                     np.array(verdict["green_xy"]), retreat_target, yaw)
+
+    placement_feedback = False
+
+    def _seat(self, observe, reference, angles, actual, monitor=None):
+        origin = np.zeros(3)
+        # Compare vertical joint tracking against the free-space baseline. A supported
+        # cube resists further descent; keep the jaws closed if this signal is absent.
+        free_lag = actual[2, 3] - self._support_height(angles)
+        if not np.isfinite(free_lag):
+            return
+        free_samples = [0.]
+        for millimetres in range(7, -11, -1):
+            angles, residual = self._vertical_target(reference, millimetres / 1000, angles)
+            if residual > 0.001:
+                return
+            yield Waypoint("seat", np.r_[angles, 0.0], 4)
+            reading = observe()
+            joints = reading["state"]["right_arm"]
+            if not self._has_grip(joints):
+                return
+            actual = self._tip(joints, origin)
+            lag = actual[2, 3] - self._support_height(angles) - free_lag
+            if not np.isfinite(lag):
+                return
+            if (monitor is not None and millimetres in (6, 3, 0)
+                    and (millimetres > 4 or lag <= .0007) and monitor(reading, millimetres)):
+                return angles, millimetres / 1000, False
+            if millimetres > 4:
+                free_samples.append(lag)
+                continue
+            if lag <= .0007:
+                continue
+            if self.settle_steps:
+                yield Waypoint("settle", np.r_[angles, 0.0], self.settle_steps)
+            joints = observe()["state"]["right_arm"]
+            if not self._has_grip(joints):
+                return
+            if self.rigid_tracking and self.settle_steps and millimetres > 0:
+                held_tip = self._tip(joints, origin)
+                settled = held_tip[2, 3] - self._support_height(angles) - free_lag
+                if not np.isfinite(settled):
+                    return
+                if temporary_resistance(millimetres, lag, settled, free_samples):
+                    continue
+            break
+        else:
+            return
+        return angles, millimetres / 1000, True
 
     def _align_for_seat(self, observe, reference, angles, offset, green, use_tracking,
                         pickup_axis=None):
